@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>lp16-tool Handbuch</title>
-<meta name="description" content="Handbuch zu lp16-tool 0.3.0: Songs und Playlists für den Cymatic Audio LP-16 verwalten, auf den Stick exportieren, proben und Backup-MP3s erzeugen.">
+<meta name="description" content="Handbuch zu lp16-tool 0.3.0: Songs und Playlists für den Cymatic Audio LP-16 verwalten, auf den Stick exportieren, proben und Stereo-Dateien (MP3/WAV) erzeugen.">
 <style>
 :root {
   --bg: #fbfaf8;
@@ -235,7 +235,7 @@ footer { margin-top: 64px; padding-top: 16px; border-top: 1px solid var(--line);
         <li><a href="#song-mix">Song-Mix</a></li>
       </ol>
     </li>
-    <li><a href="#mp3">Export Stereo-MP3</a>
+    <li><a href="#mp3">Export Stereo</a>
       <ol>
         <li><a href="#mp3-mixer">Die beiden Mixer</a></li>
         <li><a href="#mp3-preview">Vorhören</a></li>
@@ -274,7 +274,7 @@ footer { margin-top: 64px; padding-top: 16px; border-top: 1px solid var(--line);
   <li><strong>Bibliothek bearbeiten:</strong> Playlists und Songs anlegen, ändern, kopieren, löschen; WAVs per Drag &amp; Drop auf die 16 Spuren.</li>
   <li><strong>Batch-Import:</strong> viele neue Song-Versionen auf einmal anlegen.</li>
   <li><strong>Probe-Player:</strong> Songs und Playlists über WASAPI oder ASIO abspielen, mit 16-Kanal-Mixer, Song-Mix und MIDI-Ausgang für Modeler.</li>
-  <li><strong>Backup-MP3s:</strong> pro Song eine Stereo-MP3 (links Backings, rechts Klick) für den Fall, dass der LP-16 auf der Bühne ausfällt.</li>
+  <li><strong>Stereo-Export:</strong> pro Song eine Stereo-Datei (MP3 oder WAV, z.&nbsp;B. links Backings, rechts Klick) – als Backup, falls der LP-16 auf der Bühne ausfällt, oder zum Weitergeben. Mit eigenen Mix-Profilen.</li>
 </ul>
 <div class="callout warn">
   <p><strong>Nur der LP-16.</strong> lp16-tool ist kein vollständiger Nachbau von uTool2. Was fehlt, steht unter <a href="#grenzen">Was fehlt und was anders ist</a>. Vor dem ersten Export auf einen echten Stick den Ordner <code>Recording\</code> sichern.</p>
@@ -319,7 +319,7 @@ stick_root = "F:\"</code></pre>
   <a class="card" href="#home"><b>Start</b><span>Songs und Playlists der Bibliothek, Song- und Playlist-Editor</span></a>
   <a class="card" href="#rehearsal"><b>Probe</b><span>Probe-Player mit Songliste, Transport und Mixer</span></a>
   <a class="card" href="#export"><b>Export</b><span>Songs und Playlists auf den Stick bringen</span></a>
-  <a class="card" href="#mp3"><b>Export Stereo-MP3</b><span>Notfall-MP3s mit eigenem Links-/Rechts-Mixer</span></a>
+  <a class="card" href="#mp3"><b>Export Stereo</b><span>MP3/WAV einer Setlist oder eines Songs, mit Mix-Profilen</span></a>
   <a class="card" href="#import"><b>Import</b><span>Batch-Import neuer Song-Versionen</span></a>
   <a class="card" href="#edit-target"><b>Ziel bearbeiten</b><span>Inhalt des Sticks ansehen</span></a>
   <a class="card" href="#settings"><b>Einstellungen</b><span>Sprache, Bibliothek, Audioausgabe, MIDI-Ausgabe</span></a>
@@ -472,7 +472,7 @@ stick_root = "F:\"</code></pre>
 </ul>
 
 <h3 id="tasten">Tastenkürzel</h3>
-<p>Gelten, solange der Reiter angezeigt wird und kein Textfeld den Fokus hat (auch in der Leiste Vorhören von <a href="#mp3-preview">Export Stereo-MP3</a>).</p>
+<p>Gelten, solange der Reiter angezeigt wird und kein Textfeld den Fokus hat (auch in der Leiste Vorhören von <a href="#mp3-preview">Export Stereo</a>).</p>
 <div class="table-wrap"><table>
   <tr><th>Taste</th><th>Funktion</th></tr>
   <tr><td><kbd>Leertaste</kbd></td><td>Play / Pause</td></tr>
@@ -510,13 +510,13 @@ stick_root = "F:\"</code></pre>
 
 <!-- ===================================================================== -->
 <section id="mp3">
-<h2>Export Stereo-MP3: Backup für den Notfall</h2>
-<p>Fällt der LP-16 beim Konzert aus, läuft die Show vom Handy oder MP3-Player weiter. Der Reiter <strong>Export Stereo-MP3</strong> schreibt für jeden Song einer Playlist eine Stereo-MP3, deren Seiten zwei getrennte Mono-Mischungen der 16 LP-16-Ausgänge sind – typischerweise <strong>links die Backings</strong> (Synths, Samples …) und <strong>rechts Klick und Cues</strong>. Das Publikum bekommt die Backings über die PA, der Drummer den Klick auf den Kopfhörer.</p>
+<h2>Export Stereo: MP3 oder WAV, z.&nbsp;B. als Backup für den Notfall</h2>
+<p>Fällt der LP-16 beim Konzert aus, läuft die Show vom Handy oder MP3-Player weiter. Der Reiter <strong>Export Stereo</strong> schreibt für jeden Song einer <strong>Setlist</strong> (oder für einen <strong>Einzelsong</strong>) eine Stereo-Datei, deren Seiten zwei getrennte Mono-Mischungen der 16 LP-16-Ausgänge sind – typischerweise <strong>links die Backings</strong> (Synths, Samples …) und <strong>rechts Klick und Cues</strong>. Das Publikum bekommt die Backings über die PA, der Drummer den Klick auf den Kopfhörer. Die Mischungen lassen sich als <a href="#mp3-mixer">Mix-Profile</a> unter einem Namen speichern, z.&nbsp;B. „Backup Bühne“ (Backings/Klick) und „Demo“ (alles auf beiden Seiten).</p>
 
 <figure>
 <svg viewBox="0 0 760 300" role="img" aria-labelledby="flow-title flow-desc">
   <title id="flow-title">Signalfluss des Backup-Mix</title>
-  <desc id="flow-desc">Jeder der 16 LP-16-Ausgänge wird mit dem Song-Mix multipliziert und geht über einen eigenen Fader in den linken und in den rechten Mono-Mix. Jede Seite hat einen Master und wird bei 0 dBFS begrenzt, dann codiert LAME beide Seiten als echtes Stereo.</desc>
+  <desc id="flow-desc">Jeder der 16 LP-16-Ausgänge wird mit dem Song-Mix multipliziert und geht über einen eigenen Fader in den linken und in den rechten Mono-Mix. Jede Seite hat einen Master und wird bei 0 dBFS begrenzt, dann werden beide Seiten als echtes Stereo in eine MP3 oder WAV geschrieben.</desc>
   <!-- outputs -->
   <rect class="svg-box" x="20" y="40" width="120" height="220" rx="6"/>
   <text class="svg-text" x="80" y="30" text-anchor="middle">LP-16-Ausgänge</text>
@@ -547,9 +547,9 @@ stick_root = "F:\"</code></pre>
   <text class="svg-dim" x="185" y="150" text-anchor="middle">auch beide</text>
   <!-- encoder -->
   <rect class="svg-box" x="470" y="105" width="130" height="90" rx="6"/>
-  <text class="svg-text" x="535" y="135" text-anchor="middle">LAME</text>
+  <text class="svg-text" x="535" y="135" text-anchor="middle">MP3 oder WAV</text>
   <text class="svg-dim" x="535" y="155" text-anchor="middle">192 kbit/s CBR</text>
-  <text class="svg-dim" x="535" y="173" text-anchor="middle">echtes Stereo</text>
+  <text class="svg-dim" x="535" y="173" text-anchor="middle">16/24 Bit, 44,1/48 kHz</text>
   <path class="svg-left" d="M380 88 C 430 88, 430 135, 470 135"/>
   <path class="svg-right" d="M380 212 C 430 212, 430 165, 470 165"/>
   <text class="svg-dim" x="425" y="100" text-anchor="middle">L</text>
@@ -557,7 +557,7 @@ stick_root = "F:\"</code></pre>
   <!-- file -->
   <rect x="650" y="120" width="90" height="60" rx="6" class="svg-accent"/>
   <text x="695" y="147" text-anchor="middle" style="fill:#fff;font:600 13px 'Segoe UI',system-ui,sans-serif">01 Song</text>
-  <text x="695" y="165" text-anchor="middle" style="fill:#fff;font:13px 'Segoe UI',system-ui,sans-serif">.mp3</text>
+  <text x="695" y="165" text-anchor="middle" style="fill:#fff;font:13px 'Segoe UI',system-ui,sans-serif">.mp3 / .wav</text>
   <path class="svg-left" d="M600 150 L 650 150" style="stroke:var(--dim)"/>
   <!-- legend -->
   <rect class="svg-left-fill" x="470" y="245" width="14" height="4"/>
@@ -568,38 +568,41 @@ stick_root = "F:\"</code></pre>
 <figcaption>Jeder Ausgang kann auf die linke, die rechte oder beide Seiten gehen, mit eigenem Pegel pro Seite. Der Song-Mix wirkt wie im Probe-Player.</figcaption>
 </figure>
 
-<h3 id="mp3-mixer">Die beiden Mixer</h3>
+<h3 id="mp3-mixer">Mix-Profile und die beiden Mixer</h3>
 <ul>
   <li><strong>Linke Seite</strong> und <strong>Rechte Seite</strong> haben je 16 Kanalzüge (Pegel, Mute, Pegelanzeige) und einen Master. Am Anfang ist alles <em>off</em>; was auf eine Seite soll, wird hochgezogen. Ein Kanal kann auf beiden Seiten liegen.</li>
+  <li><strong>LINK</strong> (neben M): Der Kanal hat links und rechts denselben Pegel und dasselbe Mute; Fader, dB-Eingabe und Mute bewegen ihn auf beiden Seiten. Beim Einschalten übernimmt die andere Seite die Werte der Seite, auf der LINK geklickt wurde. LINK gehört zum Mix-Profil; der Master jeder Seite bleibt getrennt.</li>
   <li>Kanalzüge, die auf einer Seite ankommen, sind farbig. Die Zeile über den Mixern fasst zusammen, welche Ausgänge links, rechts, auf beiden oder gar nicht landen.</li>
-  <li>Die Mischung ist <strong>global</strong> – sie gilt für alle Songs und wird gespeichert.</li>
+  <li><strong>Mix-Profil:</strong> Die Mischung beider Seiten ist ein benanntes Profil, wie die Presets des Proben-Mixes – aber nur für diesen Export. <strong>Neu</strong>, <strong>Kopie</strong>, <strong>Umbenennen</strong>, <strong>Löschen</strong> und <strong>Zurücksetzen</strong> funktionieren wie dort; jede Änderung wird sofort gespeichert. Ein Profil gilt für alle Songs; exportiert wird mit dem gewählten Profil. Mit jedem beliebigen Song vorhören (Quelle <em>Einzelsong</em>), mischen, und das Profil steht für jede Setlist bereit.</li>
   <li><strong>Kanalnamen:</strong> stammen aus den Songs der gewählten Playlist und werden vollständig angezeigt. Ein <strong>Doppelklick auf den Namen</strong> benennt den Kanal um (Enter übernimmt, Esc bricht ab). Der Name gilt für beide Seiten; ein leeres Feld stellt den Namen aus den Songs wieder her.</li>
   <li>Pegel lassen sich wie im Proben-Mix per Doppelklick auf den dB-Wert eintippen.</li>
   <li>Der <a href="#song-mix">Song-Mix</a> eines Songs wird eingerechnet: Pegel des Backup-Mixers + Pegel des Songs; eine im Song stumme Spur bleibt stumm.</li>
 </ul>
 
 <h3 id="mp3-preview">Vorhören</h3>
-<p>Die Leiste <strong>Vorhören</strong> oben ist der Probe-Player – dasselbe Audiogerät, dieselbe Wiedergabe. Solange der Reiter offen ist, spielt er mit dem Backup-Mix, also genau das, was in die MP3 kommt. Fader-Änderungen hört man sofort.</p>
+<p>Die Leiste <strong>Vorhören</strong> ist der Probe-Player – dasselbe Audiogerät, dieselbe Wiedergabe. Solange der Reiter offen ist, spielt er mit dem gewählten Mix-Profil, also genau das, was in die Datei kommt. Fader-Änderungen hört man sofort.</p>
 <ul>
-  <li>Song wählen, Play/Pause, Stop, ±10 s, voriger/nächster Song; in der Zeitleiste klicken oder ziehen, um zu springen.</li>
-  <li><strong>Abhören:</strong> <em>L + R</em> wie in der MP3, <em>Nur links</em> bzw. <em>Nur rechts</em> spielt nur eine Seite auf beiden Lautsprechern – praktisch, um jede Seite mit Kopfhörern einzeln abzuhören.</li>
+  <li>Song wählen, Play/Pause, Stop, ±10 s, voriger/nächster Song; in der Zeitleiste klicken oder ziehen, um zu springen. Bei der Quelle <em>Einzelsong</em> spielt der Player die Songs der Bibliothek (wie „Einzelsong“ im Reiter Probe); wechselt er den Song, folgt die Auswahl für den Export.</li>
+  <li><strong>Abhören:</strong> <em>L + R</em> wie in der Datei, <em>Nur links</em> bzw. <em>Nur rechts</em> spielt nur eine Seite auf beiden Lautsprechern – praktisch, um jede Seite mit Kopfhörern einzeln abzuhören.</li>
   <li>Die Pegelanzeigen zeigen pro Seite nur, was dort ankommt. Die <strong>CLIP</strong>-Anzeige leuchtet, wenn eine Seite übersteuern würde.</li>
-  <li>Im Reiter Probe gilt wieder der Proben-Mix. Ist dort eine andere Playlist geladen, lädt <strong>Play</strong> beim Vorhören die Playlist dieses Reiters.</li>
+  <li>Im Reiter Probe gilt wieder der Proben-Mix. Ist dort etwas anderes geladen, lädt <strong>Play</strong> beim Vorhören die Songs dieses Reiters.</li>
 </ul>
 
 <h3 id="mp3-export">Exportieren</h3>
 <ol>
-  <li><strong>Playlist</strong>, <strong>Zielordner</strong> und das Namensschema <strong>Dateinamen</strong> wählen.</li>
-  <li><strong>MP3s exportieren</strong> klicken. Ein Fortschrittsbalken zeigt Song und Anteil; <strong>Abbrechen</strong> bricht jederzeit ab, ohne eine halbe Datei zu hinterlassen.</li>
+  <li><strong>Quelle</strong> wählen: <em>Setlist</em> (eine Playlist, alle Songs nummeriert) oder <em>Einzelsong</em> (ein Song der Bibliothek).</li>
+  <li><strong>Format</strong> wählen: <em>MP3</em> oder <em>WAV</em> mit 44,1/48 kHz und 16/24 Bit.</li>
+  <li><strong>Zielordner</strong>, bei einer Setlist das Namensschema <strong>Dateinamen</strong>, und das <strong>Mix-Profil</strong> wählen.</li>
+  <li><strong>Exportieren</strong> klicken – alle Songs laufen nacheinander im Stapel durch. Ein Fortschrittsbalken zeigt Song und Anteil; <strong>Abbrechen</strong> bricht jederzeit ab, ohne eine halbe Datei zu hinterlassen.</li>
   <li>Der Bericht zeigt pro Datei Dauer, Fehler und Hinweise (ausgelassene Spuren, MIDI nicht enthalten, Übersteuerung).</li>
 </ol>
 <div class="table-wrap"><table>
   <tr><th>Eigenschaft</th><th>Wert</th></tr>
-  <tr><td>Format</td><td>MP3, 192 kbit/s CBR, LAME-Qualität 0 (die beste)</td></tr>
+  <tr><td>MP3</td><td>192 kbit/s CBR, LAME-Qualität 0 (die beste); Samplerate wie der Song (44,1 oder 48 kHz)</td></tr>
+  <tr><td>WAV</td><td>PCM, 44,1 oder 48 kHz, 16 oder 24 Bit. Songs mit anderer Samplerate werden hochwertig umgerechnet (gefenstertes Sinc, ca. −90 dB); 16 Bit bekommt Dither.</td></tr>
   <tr><td>Kanäle</td><td>echtes Stereo, <em>kein</em> Joint-Stereo – damit nichts vom Klick in die Backing-Seite übersprechen kann</td></tr>
-  <tr><td>Samplerate</td><td>wie der Song (44,1 oder 48 kHz)</td></tr>
-  <tr><td>Dateiname</td><td>Platzhalter <code>{nr}</code> (Position, mindestens zweistellig), <code>{song}</code>, <code>{playlist}</code>; Standard <code>{nr} {song}</code>. Unerlaubte Zeichen werden zu <code>_</code>, doppelte Namen bekommen <code>(2)</code>. Gleichnamige Dateien werden überschrieben.</td></tr>
-  <tr><td>ID3-Tags</td><td>Titel = Songname, Album = Playlistname, Track = Position/Anzahl</td></tr>
+  <tr><td>Dateiname</td><td>Setlist: Platzhalter <code>{nr}</code> (Position, mindestens zweistellig), <code>{song}</code>, <code>{playlist}</code>; Standard <code>{nr} {song}</code>. Einzelsong: der Songname. Unerlaubte Zeichen werden zu <code>_</code>, doppelte Namen bekommen <code>(2)</code>. Gleichnamige Dateien werden überschrieben.</td></tr>
+  <tr><td>Tags</td><td>Titel = Songname, Album = Playlistname, Track = Position/Anzahl (MP3: ID3, WAV: LIST/INFO); beim Einzelsong nur der Titel</td></tr>
   <tr><td>Übersteuerung</td><td>hart auf 0 dBFS begrenzt; der Bericht nennt Spitzenpegel und Anzahl begrenzter Samples. Dann den Master der Seite senken und neu exportieren.</td></tr>
   <tr><td>MIDI</td><td>nicht enthalten</td></tr>
   <tr><td>Tempo</td><td>ein 5-Minuten-Song mit 16 Spuren dauert etwa 2 Sekunden</td></tr>
@@ -680,9 +683,10 @@ lp16-tool gui</code></pre>
   <tr><td><code>setlist_logo</code></td><td>Bandlogo der gedruckten Setlist (PNG/JPEG), leer = keins</td><td>Setlist drucken</td></tr>
   <tr><td><code>rehearsal_autoplay</code></td><td><code>true</code>/<code>false</code></td><td>Probe</td></tr>
   <tr><td><code>mix.&lt;n&gt;.name</code>, <code>mix.&lt;n&gt;.master</code>, <code>mix.&lt;n&gt;.ch&lt;k&gt;</code>, <code>mix_active</code></td><td>Presets des Proben-Mix; Kanal: <code>"&lt;Pegel&gt; &lt;Pan&gt; &lt;Mute&gt; &lt;Solo&gt;"</code></td><td>Probe</td></tr>
-  <tr><td><code>backup_dir</code>, <code>backup_pattern</code></td><td>Zielordner und Namensschema der MP3s</td><td>Export Stereo-MP3</td></tr>
-  <tr><td><code>backup.left.master</code>, <code>backup.left.ch&lt;k&gt;</code>, <code>backup.right.…</code></td><td>Backup-Mixer; Kanal: <code>"&lt;Pegel&gt; &lt;Mute&gt;"</code>, Pegel mit einer Nachkommastelle oder <code>off</code></td><td>Export Stereo-MP3</td></tr>
-  <tr><td><code>backup.name.ch&lt;k&gt;</code></td><td>eigene Kanalnamen der Backup-Mixer</td><td>Export Stereo-MP3</td></tr>
+  <tr><td><code>backup_dir</code>, <code>backup_pattern</code></td><td>Zielordner und Namensschema der Dateien</td><td>Export Stereo</td></tr>
+  <tr><td><code>backup_format</code>, <code>backup_wav</code></td><td><code>mp3</code> oder <code>wav</code>; WAV: <code>"&lt;Rate&gt; &lt;Bits&gt;"</code>, z.&nbsp;B. <code>"48000 24"</code></td><td>Export Stereo</td></tr>
+  <tr><td><code>backup.mix.&lt;n&gt;.name</code>, <code>backup.mix.&lt;n&gt;.left.master</code>, <code>backup.mix.&lt;n&gt;.left.ch&lt;k&gt;</code>, <code>backup.mix.&lt;n&gt;.right.…</code>, <code>backup_mix_active</code></td><td>Mix-Profile; <code>backup.mix.&lt;n&gt;.link</code> = verlinkte Kanäle, z.&nbsp;B. <code>"1 5"</code>; Kanal: <code>"&lt;Pegel&gt; &lt;Mute&gt;"</code>, Pegel mit einer Nachkommastelle oder <code>off</code>. Die einzelne Mischung älterer Versionen (<code>backup.left.…</code>) wird zum Profil „Default“.</td><td>Export Stereo</td></tr>
+  <tr><td><code>backup.name.ch&lt;k&gt;</code></td><td>eigene Kanalnamen der Stereo-Mixer (für alle Profile)</td><td>Export Stereo</td></tr>
 </table></div>
 </section>
 

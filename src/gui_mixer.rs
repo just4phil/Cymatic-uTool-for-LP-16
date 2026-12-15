@@ -2,13 +2,13 @@
 //! `gui_mixer_tab`): the preset bar, the meters, the S/M buttons, the
 //! symbol for a song with its own mixer values. All the logic (maths, presets, saving) is in the
 //! library (`lp16_tool::mix`, `lp16_tool::rehearsal`); this only draws and
-//! edits the `MixLibrary`. The caller sends a changed mix to the engine and
+//! edits the `PresetLibrary`. The caller sends a changed mix to the engine and
 //! saves the config.
 
 use crate::gui_app::{small_btn, DIM, LINE, RED, TEXT};
 use eframe::egui::{self, pos2, vec2, Color32, RichText, Sense, Stroke, Ui};
 use lp16_tool::tr;
-use lp16_tool::mix::{MixLibrary, LEVEL_MAX_DB, LEVEL_MIN_DB, STRIPS};
+use lp16_tool::mix::{Preset, PresetLibrary, LEVEL_MAX_DB, LEVEL_MIN_DB, STRIPS};
 use lp16_tool::rehearsal::Levels;
 
 /// the meters fall by this many dB per second
@@ -37,7 +37,8 @@ pub struct MixerOutcome {
 }
 
 /// The preset bar: combo and the buttons New, Copy, Rename, Delete, Reset.
-/// The header of the mixer while it edits the rehearsal mix.
+/// The header of the mixer while it edits the rehearsal mix, and the
+/// profile bar of the stereo export.
 #[derive(Default)]
 pub struct PresetBar {
     /// the new name while a preset is being renamed
@@ -141,19 +142,19 @@ pub(crate) fn toggle(ui: &mut Ui, text: &str, on: bool, color: Color32) -> bool 
 }
 
 impl PresetBar {
-    /// Draw the bar, `extra` at the end of its row; true if the mix library
-    /// changed (send and save).
-    pub fn ui(&mut self, ui: &mut Ui, lib: &mut MixLibrary, extra: impl FnOnce(&mut Ui)) -> bool {
+    /// Draw the bar (`label` in front, `id` for the combo), `extra` at the
+    /// end of its row; true if the library changed (send and save).
+    pub fn ui<T: Preset>(&mut self, ui: &mut Ui, id: &str, label: &str, lib: &mut PresetLibrary<T>, extra: impl FnOnce(&mut Ui)) -> bool {
         let mut changed = false;
         ui.horizontal(|ui| {
-            ui.label(RichText::new(tr!("mixer.rehearsal_mix")).size(14.0).color(TEXT));
+            ui.label(RichText::new(label).size(14.0).color(TEXT));
             let mut select = None;
-            egui::ComboBox::from_id_source("mix_preset").width(190.0).selected_text(lib.active_name().to_string()).show_ui(
+            egui::ComboBox::from_id_source(id).width(190.0).selected_text(lib.active_name().to_string()).show_ui(
                 ui,
                 |ui| {
                     for (i, m) in lib.presets().iter().enumerate() {
-                        if ui.selectable_label(i == lib.active_index(), &m.name).clicked() {
-                            select = Some(m.name.clone());
+                        if ui.selectable_label(i == lib.active_index(), m.name()).clicked() {
+                            select = Some(m.name().to_string());
                         }
                     }
                 },

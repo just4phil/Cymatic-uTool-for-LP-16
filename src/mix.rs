@@ -295,22 +295,66 @@ pub fn validate_name(name: &str) -> Result<String, String> {
     Ok(n.to_string())
 }
 
-/// The presets and the active one. There is always at least one preset;
-/// without any, a neutral "Default" appears.
-#[derive(Clone, Debug, PartialEq)]
-pub struct MixLibrary {
-    mixes: Vec<RehearsalMix>,
-    active: usize,
+/// What a library of named presets holds: a name and the values.
+pub trait Preset: Clone {
+    fn name(&self) -> &str;
+    fn set_name(&mut self, name: String);
+    /// The neutral preset (what "Reset" gives) with this name.
+    fn neutral(name: &str) -> Self;
 }
 
-impl Default for MixLibrary {
-    fn default() -> MixLibrary {
-        MixLibrary { mixes: vec![RehearsalMix::neutral("Default")], active: 0 }
+impl Preset for RehearsalMix {
+    fn name(&self) -> &str {
+        &self.name
+    }
+    fn set_name(&mut self, name: String) {
+        self.name = name;
+    }
+    fn neutral(name: &str) -> RehearsalMix {
+        RehearsalMix::neutral(name)
     }
 }
 
-impl MixLibrary {
-    pub fn presets(&self) -> &[RehearsalMix] {
+/// Named presets and the active one. There is always at least one preset;
+/// without any, a neutral "Default" appears. Used for the rehearsal mix
+/// (`MixLibrary`) and the mix profiles of the stereo export
+/// (`crate::backup_mix::BackupLibrary`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PresetLibrary<T> {
+    mixes: Vec<T>,
+    active: usize,
+}
+
+/// The presets of the rehearsal mix.
+pub type MixLibrary = PresetLibrary<RehearsalMix>;
+
+impl<T: Preset> Default for PresetLibrary<T> {
+    fn default() -> PresetLibrary<T> {
+        PresetLibrary { mixes: vec![T::neutral("Default")], active: 0 }
+    }
+}
+
+impl<T: Preset> PresetLibrary<T> {
+    /// The presets read from a file, in file order: duplicate names are
+    /// dropped, none at all gives the neutral "Default", an unknown or
+    /// missing `active` name selects the first.
+    pub fn from_presets(presets: Vec<T>, active: Option<&str>) -> PresetLibrary<T> {
+        let mut lib = PresetLibrary { mixes: Vec::new(), active: 0 };
+        for p in presets {
+            if !lib.taken(p.name()) {
+                lib.mixes.push(p);
+            }
+        }
+        if lib.mixes.is_empty() {
+            return PresetLibrary::default();
+        }
+        if let Some(active) = active {
+            let _ = lib.select(active);
+        }
+        lib
+    }
+
+    pub fn presets(&self) -> &[T] {
         &self.mixes
     }
 
@@ -319,24 +363,24 @@ impl MixLibrary {
     }
 
     pub fn active_name(&self) -> &str {
-        &self.mixes[self.active].name
+        self.mixes[self.active].name()
     }
 
-    pub fn active(&self) -> &RehearsalMix {
+    pub fn active(&self) -> &T {
         &self.mixes[self.active]
     }
 
-    pub fn active_mut(&mut self) -> &mut RehearsalMix {
+    pub fn active_mut(&mut self) -> &mut T {
         &mut self.mixes[self.active]
     }
 
     fn taken(&self, name: &str) -> bool {
-        self.mixes.iter().any(|m| m.name == name)
+        self.mixes.iter().any(|m| m.name() == name)
     }
 
     /// Make `name` the active preset.
     pub fn select(&mut self, name: &str) -> Result<(), String> {
-        match self.mixes.iter().position(|m| m.name == name) {
+        match self.mixes.iter().position(|m| m.name() == name) {
             Some(i) => {
                 self.active = i;
                 Ok(())
@@ -353,7 +397,7 @@ impl MixLibrary {
             n += 1;
         }
         let name = format!("Mix {}", n);
-        self.mixes.push(RehearsalMix::neutral(&name));
+        self.mixes.push(T::neutral(&name));
         self.active = self.mixes.len() - 1;
         name
     }
@@ -369,7 +413,7 @@ impl MixLibrary {
             n += 1;
         }
         let mut copy = self.active().clone();
-        copy.name = name.clone();
+        copy.set_name(name.clone());
         self.mixes.insert(self.active + 1, copy);
         self.active += 1;
         name
@@ -378,10 +422,10 @@ impl MixLibrary {
     /// Rename the active preset. Invalid or taken names change nothing.
     pub fn rename_active(&mut self, name: &str) -> Result<(), String> {
         let name = validate_name(name)?;
-        if self.mixes.iter().enumerate().any(|(i, m)| i != self.active && m.name == name) {
+        if self.mixes.iter().enumerate().any(|(i, m)| i != self.active && m.name() == name) {
             return Err(tr!("mix.exists", name = name));
         }
-        self.mixes[self.active].name = name;
+        self.mixes[self.active].set_name(name);
         Ok(())
     }
 
@@ -399,9 +443,11 @@ impl MixLibrary {
     /// Back to neutral, the name stays.
     pub fn reset_active(&mut self) {
         let name = self.active_name().to_string();
-        self.mixes[self.active] = RehearsalMix::neutral(&name);
+        self.mixes[self.active] = T::neutral(&name);
     }
+}
 
+impl MixLibrary {
     /// The `mix.*` and `mix_active` lines of `lp16-tool.toml` (CRLF).
     pub fn to_config_text(&self) -> String {
         let mut t = String::new();
@@ -503,22 +549,15 @@ impl MixParser {
     /// name that is already taken are dropped; no preset at all gives the
     /// neutral "Default". An unknown `mix_active` selects the first.
     pub fn finish(self) -> MixLibrary {
-        let mut lib = MixLibrary { mixes: Vec::new(), active: 0 };
-        for (_, (name, mut mix)) in self.entries {
-            let Some(name) = name else { continue };
-            if lib.taken(&name) {
-                continue;
-            }
-            mix.name = name;
-            lib.mixes.push(mix);
-        }
-        if lib.mixes.is_empty() {
-            return MixLibrary::default();
-        }
-        if let Some(active) = self.active {
-            let _ = lib.select(&active);
-        }
-        lib
+        let presets = self
+            .entries
+            .into_values()
+            .filter_map(|(name, mut mix)| {
+                mix.name = name?;
+                Some(mix)
+            })
+            .collect();
+        MixLibrary::from_presets(presets, self.active.as_deref())
     }
 }
 

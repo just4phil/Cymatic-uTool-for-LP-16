@@ -1424,6 +1424,7 @@ impl Lp16App {
                 delay: "0".into(),
             })
             .collect();
+        self.backup.set_library_songs(all_songs.clone());
         self.rehearsal.session.set_library_songs(all_songs);
         self.x_songs.retain(|&i| i < self.songs.len());
         self.x_playlists.retain(|&i| i < self.playlists.len());
@@ -1851,7 +1852,7 @@ impl eframe::App for Lp16App {
                 Tab::Support => self.support(ui),
             });
         // while the backup tab is shown the player plays its mix
-        let stereo = (self.tab == Tab::Backup).then(|| self.backup.preview(&self.config.backup.mix));
+        let stereo = (self.tab == Tab::Backup).then(|| self.backup.preview(self.config.backup.mix()));
         self.rehearsal.session.set_stereo(stereo);
         // a changed song mix is saved a moment after the last change; the
         // lists show the mixer symbol from the file

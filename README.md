@@ -58,8 +58,9 @@ The **manual** (German) covering all features is a single HTML file,
   section "Setlist drucken").
 - **Rehearsal player:** plays songs and playlists of the library on an audio output of your
   choice, with a 16-channel rehearsal mix, see [Rehearsal player](#rehearsal-player).
-- **Backup MP3s:** writes a stereo MP3 per song of a playlist (backings left, click right) as an
-  emergency backup, see [Export Stereo-MP3](#export-stereo-mp3-a-backup-for-emergencies).
+- **Stereo export:** writes a stereo MP3 or WAV per song of a setlist, or of a single song
+  (e.g. backings left, click right) as an emergency backup, with named mix profiles, see
+  [Export to Stereo](#export-to-stereo-mp3-or-wav-eg-a-backup-for-emergencies).
 
 ## Requirements
 
@@ -402,43 +403,57 @@ pause, jump, change the song or close the program. Files without notes send noth
 **Behringer XR18:** connect the XR18 over USB and choose its MIDI port here. The XR18 passes the
 messages on from its MIDI out to the modeler.
 
-## Export Stereo-MP3: a backup for emergencies
+## Export to Stereo: MP3 or WAV, e.g. a backup for emergencies
 
-If the LP-16 fails on stage, the show goes on from a phone or an MP3 player: the **Export
-Stereo-MP3** tab writes one stereo MP3 per song of a playlist whose two sides are two separate
+If the LP-16 fails on stage, the show goes on from a phone or an MP3 player: the **Export to
+Stereo** tab writes one stereo file per song of a **setlist** (or for a **single song**) whose two sides are two separate
 mono mixes of the 16 LP-16 outputs – typically **the backing tracks on the left** (synths,
 samples, ...) and **the click and cues on the right**. The audience gets the backings over the PA,
 the drummer gets the click in the headphones.
 
 - **Two mixers:** "Left side" and "Right side" each have 16 strips (level, mute) and a master.
   Everything starts *off*; whatever should go to a side is turned up. A channel can be on both
-  sides. Strips that reach a side are coloured, and the line above the mixers shows which
+  sides. **LINK** (next to M) gives a channel the same level and mute on both sides and moves it
+  on both; when it is switched on, the other side takes the values of the side it was clicked on. Strips that reach a side are coloured, and the line above the mixers shows which
   outputs end up left, right, on both or nowhere. The strip names come from the songs of the
   chosen playlist and wrap, so they can be read in full; a double-click on a name renames the
-  channel (for both sides, saved; empty = the name from the songs again). The mix is global (for all songs).
+  channel (for both sides, saved; empty = the name from the songs again).
+- **Mix profiles:** the mix of both sides is a named profile, like the presets of the rehearsal
+  mix but only for this export: New, Copy, Rename, Delete and Reset work the same way, every
+  change is saved. A profile applies to all songs; the chosen one is exported. Preview any song
+  with it (source *Single song*), mix, and the profile is ready for every setlist.
+- **Source:** *Setlist* (a playlist, all songs numbered) or *Single song* (any song of the
+  library; the file is named after the song). The export runs as a batch, one file after the
+  other.
 - **Preview:** the "Preview" bar at the top is the rehearsal player: choose a song, Play/Pause,
   Stop, ±10 s, previous/next song, and click or drag in the timeline to jump. While the tab is
-  shown the player plays the backup mix – exactly what goes into the MP3. "L + R", "Left only"
-  and "Right only" play both sides as in the MP3, or one side on both speakers. The strips show
+  shown the player plays the chosen profile – exactly what goes into the file. "L + R", "Left
+  only" and "Right only" play both sides as in the file, or one side on both speakers. With
+  *Single song* the player has the songs of the library loaded; when it moves on, the chosen
+  song follows. The strips show
   levels, the CLIP light comes on when a side would clip. In the Rehearsal tab the rehearsal mix
   applies again.
 - **Song mix:** the uTool2 mixer values of a song (see [Song mix](#song-mix)) work as in the
   rehearsal player: level of the backup mixer + level of the song, a muted track stays silent.
-- **Format:** MP3, 192 kbit/s CBR, LAME quality 0 (the best), plain stereo (not joint stereo, so
-  nothing of the click can leak into the backing side), sample rate as the song (44.1 or 48 kHz).
-  The MIDI file of a song is not part of the MP3.
+- **Format:** *MP3*: 192 kbit/s CBR, LAME quality 0 (the best), plain stereo (not joint stereo,
+  so nothing of the click can leak into the backing side), sample rate as the song (44.1 or
+  48 kHz). *WAV*: PCM, 44.1 or 48 kHz, 16 or 24 bit; songs at another rate are converted
+  (windowed sinc, about -90 dB), 16 bit gets TPDF dither. The MIDI file of a song is not part of
+  the file.
 - **File names:** the pattern knows `{nr}` (position in the playlist, at least two digits: 01,
   02, ...), `{song}` and `{playlist}`; the default is `{nr} {song}`. Characters Windows does not
   allow become `_`, duplicate names get ` (2)`. A preview shows the first file name. Existing
   files of the same name are overwritten.
-- **ID3 tags:** title = song name, album = playlist name, track = position/count.
+- **Tags:** title = song name, album = playlist name, track = position/count (MP3: ID3, WAV:
+  LIST/INFO); a single song gets only the title.
 - **Overload:** if a side goes above 0 dBFS it is clipped; the report names the peak level and
   the number of clipped samples. Lower the master of that side and export again.
 - **Report:** per song the duration, errors and notes (tracks left out, MIDI, clipping). Cancel
-  works at any time; no half-written MP3 is left behind.
+  works at any time; no half-written file is left behind.
 
-Mixers, target folder and pattern are stored in `lp16-tool.toml` (`backup_dir`,
-`backup_pattern`, `backup.left.*`, `backup.right.*`). A 5-minute song with 16 tracks takes about
+Profiles, format, target folder and pattern are stored in `lp16-tool.toml` (`backup_dir`,
+`backup_pattern`, `backup_format`, `backup_wav`, `backup.mix.*`, `backup_mix_active`); the single
+mix of older versions (`backup.left.*`, `backup.right.*`) becomes the profile "Default". A 5-minute song with 16 tracks takes about
 2 seconds.
 
 ## Command line
@@ -520,9 +535,10 @@ damaged. Nothing is deleted on the stick.
 | `src/project_lib.rs` | Project Library: list, create, rename, copy and delete songs and playlists. Renaming a song keeps the playlists pointing at it; a song that a playlist uses cannot be deleted. |
 | `src/wav_tail.rs` | Checks the end of a WAV (clipping, abrupt stop) and repairs it with a fade-out, keeping a `.orig.wav` backup |
 | `src/sync.rs` | Stick Sync: `plan` (what an export would do), `run` (export and verify). Command line and user interface use the same process. |
-| `src/mix.rs` | The rehearsal mix: strips, presets, config lines, saving timer |
-| `src/backup_mix.rs` | The backup mix of the stereo MP3s: left and right side, config lines, file name pattern |
-| `src/backup.rs` | Renders a song into the backup MP3 (mixing, clipping, LAME, ID3 tag) (feature `mp3`) |
+| `src/mix.rs` | The rehearsal mix: strips, presets (`PresetLibrary`), config lines, saving timer |
+| `src/backup_mix.rs` | The stereo export: mix profiles (left and right side), file format, config lines, file name pattern |
+| `src/backup.rs` | Renders a song into the stereo file (mixing, clipping; MP3 with LAME and ID3, WAV with dither and LIST/INFO) (feature `mp3`) |
+| `src/resample.rs` | Sample rate conversion for the WAV export (Kaiser-windowed sinc, polyphase) |
 | `src/rehearsal.rs` | Playback engine of the rehearsal player (reading, mixing, meters, transport, playlist queue with marking, autoplay and preloading), independent of any audio device (feature `player`) |
 | `src/rehearsal_queue.rs` | The queue of the player: entries, the mailbox that opens songs for the engine, rows of the song list (feature `player`) |
 | `src/rehearsal_midi.rs` | MIDI of the engine: events as frames, the messages of a block, chasing (feature `player`) |
@@ -538,7 +554,7 @@ damaged. Nothing is deleted on the stick.
 | `src/gui_audio.rs` | The "Audio output" area of the Settings tab |
 | `src/gui_midi.rs` | The "MIDI output" area of the Settings tab |
 | `src/i18n.rs` | Translations: `tr!("key")` looks up the texts of `lang/*.lang` in the chosen language |
-| `src/gui_backup.rs` | The Export Stereo-MP3 tab |
+| `src/gui_backup.rs` | The Export to Stereo tab |
 
 There are no dependencies apart from `eframe` and `rfd` for the user interface and `cpal` and
 `rtrb` and `midir` for the rehearsal player (feature `player`, switched on by `gui`) and `mp3lame-encoder`

@@ -15,7 +15,7 @@ use crate::gui_app::{small_btn, DIM, LINE, ORANGE, PANEL, RED, TEXT};
 use crate::gui_mixer::{double_clicked, fmt_pan, meter_sized, toggle, update_shown, MixerOutcome, PresetBar, MUTE_ON, SOLO_ON};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Margin, Rect, RichText, Sense, Stroke, Ui};
 use lp16_tool::tr;
-use lp16_tool::backup_mix::BackupSide;
+use lp16_tool::backup_mix::BackupMix;
 use lp16_tool::mix::{parse_level, MixLibrary, SongStrip, LEVEL_MAX_DB, LEVEL_MIN_DB, PAN_MAX, STRIPS};
 use lp16_tool::rehearsal::Levels;
 
@@ -294,7 +294,7 @@ impl MixerConsole {
         match &mut mode {
             ConsoleMode::Rehearsal { song_name, .. } => {
                 let song = *song_name;
-                out.changed |= self.presets.ui(ui, mixes, |ui| {
+                out.changed |= self.presets.ui(ui, "mix_preset", tr!("mixer.rehearsal_mix"), mixes, |ui| {
                     ui.add_space(12.0);
                     let tip = match song {
                         Some(n) => tr!("mixer.song_mix_tip", name = n),
@@ -716,12 +716,14 @@ fn pan_knob(ui: &mut Ui, pan: i32, size: f32, enabled: bool) -> Option<i32> {
 }
 
 // ---------------------------------------------------------------------------
-// The backup mixer of the "Export Stereo-MP3" tab: one side (left or right)
-// of the backup mix, a row of compact strips (mute, level, fader and meter,
-// no pan) and a master. Two of them are stacked, so they are lower than the
+// The backup mixer of the "Export to stereo" tab: one side (left or right)
+// of the backup mix, a row of compact strips (mute, link, level, fader and
+// meter, no pan) and a master. Two of them are stacked, so they are lower than the
 // rehearsal mixer.
 // ---------------------------------------------------------------------------
 
+/// LINK switched on.
+const LINK_ON: Color32 = Color32::from_rgb(0x4a, 0x9a, 0xe0);
 /// What a backup strip needs besides its fader and its name.
 const BACKUP_OVERHEAD: f32 = 106.0;
 const BACKUP_MIN_FADER_H: f32 = 70.0;
@@ -795,8 +797,28 @@ fn name_field(ui: &mut Ui, key: &str, width: f32, height: f32, name: &str, edit:
     None
 }
 
-/// Draw one side of the backup mix into an area of `height`; `id` tells the
-/// two sides apart, `title` is shown in the master strip. True if a value
+/// The "LINK" button of a backup strip: narrower and smaller than "M", so
+/// both fit into the narrowest strip. True if clicked.
+fn link_toggle(ui: &mut Ui, on: bool) -> bool {
+    let (fill, text_color) = if on { (LINK_ON, Color32::BLACK) } else { (Color32::from_rgb(0x3a, 0x3a, 0x3a), TEXT) };
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding = vec2(2.0, 1.0);
+        ui.add(
+            egui::Button::new(RichText::new("LINK").size(10.0).strong().color(text_color))
+                .fill(fill)
+                .stroke(Stroke::new(1.0_f32, if on { LINK_ON } else { LINE }))
+                .rounding(3.0)
+                .min_size(vec2(30.0, 20.0)),
+        )
+        .on_hover_text(tr!("backup.link_tip"))
+        .clicked()
+    })
+    .inner
+}
+
+/// Draw one side (`right`) of the backup mix into an area of `height`;
+/// `id` tells the two sides apart, `title` is shown in the master strip. A
+/// linked strip (LINK) moves on the other side, too. True if a value
 /// changed. `fill` colours the strips that reach this side. `meters`: the
 /// shown level per strip and of this side's master (dB, from the preview
 /// player). `names` are the own names of the strips (edited with a
@@ -807,7 +829,8 @@ pub fn backup_side(
     id: &str,
     title: &str,
     height: f32,
-    side: &mut BackupSide,
+    mix: &mut BackupMix,
+    right: bool,
     names: &mut [String; STRIPS],
     auto: &[String; STRIPS],
     fill: Color32,
@@ -830,25 +853,30 @@ pub fn backup_side(
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = GAP;
                 for k in 0..STRIPS {
-                    let used = side.uses(k);
-                    let s = side.strips[k];
+                    let used = mix.side(right).uses(k);
+                    let s = mix.side(right).strips[k];
+                    let linked = mix.linked(k);
                     let has_track = !names[k].is_empty() || !auto[k].is_empty();
                     let color = if has_track { TEXT } else { DIM };
                     strip_frame(ui, d.strip_w, if used { fill } else { PANEL }, |ui| {
-                        centered_row(ui, 28.0, |ui| {
+                        centered_row(ui, 28.0 + 3.0 + 30.0, |ui| {
                             if toggle(ui, "M", s.mute, MUTE_ON) {
-                                side.set_mute(k, !s.mute);
+                                mix.set_mute(right, k, !s.mute);
+                                changed = true;
+                            }
+                            if link_toggle(ui, linked) {
+                                mix.set_link(right, k, !linked);
                                 changed = true;
                             }
                         });
                         if let Some(new) = db_display(ui, &format!("{}{}", id, k), inner, s.level_db, false, color) {
-                            side.set_level(k, new);
+                            mix.set_level(right, k, new);
                             changed = true;
                         }
                         centered_row(ui, d.scale_w + d.fader_w + d.meter_w + 6.0, |ui| {
                             scale(ui, d.scale_w, d.fader_h);
                             if let Some(new) = fader(ui, s.level_db, d.fader_w, d.fader_h) {
-                                side.set_level(k, new);
+                                mix.set_level(right, k, new);
                                 changed = true;
                             }
                             meter_sized(ui, meters.0[k], d.meter_w, d.fader_h, HANDLE_H / 2.0, meter_frac);
@@ -875,14 +903,14 @@ pub fn backup_side(
                 strip_frame(ui, d.master_w, PANEL, |ui| {
                     let inner = d.master_w - 2.0 * MARGIN;
                     ui.add_space(23.0);
-                    if let Some(new) = db_display(ui, &format!("{}master", id), inner, side.master_db, false, TEXT) {
-                        side.set_master(new);
+                    if let Some(new) = db_display(ui, &format!("{}master", id), inner, mix.side(right).master_db, false, TEXT) {
+                        mix.side_mut(right).set_master(new);
                         changed = true;
                     }
                     centered_row(ui, d.scale_w + d.fader_w + d.meter_w + 6.0, |ui| {
                         scale(ui, d.scale_w, d.fader_h);
-                        if let Some(new) = fader(ui, side.master_db, d.fader_w, d.fader_h) {
-                            side.set_master(new);
+                        if let Some(new) = fader(ui, mix.side(right).master_db, d.fader_w, d.fader_h) {
+                            mix.side_mut(right).set_master(new);
                             changed = true;
                         }
                         meter_sized(ui, meters.1, d.meter_w, d.fader_h, HANDLE_H / 2.0, meter_frac);

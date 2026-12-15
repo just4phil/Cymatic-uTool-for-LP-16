@@ -64,7 +64,7 @@ common.not_usable_wav = keine verwendbare WAV-Datei
 tab.home = Start
 tab.rehearsal = Probe
 tab.export = Export
-tab.backup = Export Stereo-MP3
+tab.backup = Export Stereo
 tab.import = Import
 tab.edit_target = Ziel bearbeiten
 tab.settings = Einstellungen
@@ -421,16 +421,32 @@ mixer.name_tip_auto = {name}\nDoppelklick: umbenennen (für alle Songs)
 mixer.name_tip_own = {name}\nDoppelklick: umbenennen; leer = kein Name
 mixer.name_tip_both = {name}\nIn den Songs: {songs}\nDoppelklick: umbenennen; leer = der Name aus dem Song
 
-# Export Stereo-MP3
+# Export to stereo
 backup.routing = Links: {left}     Rechts: {right}     Beide: {both}     Nicht benutzt: {none}
+backup.source = Quelle
+backup.src_setlist = Setlist
+backup.src_song = Einzelsong
+backup.file_format = Format
+backup.wav_tip = WAV (PCM, unkomprimiert)
+backup.wav_note = Stereo; Songs mit anderer Samplerate werden umgerechnet, 16 Bit mit Dither
+backup.rate_44 = 44,1 kHz
+backup.rate_48 = 48 kHz
+backup.bits = {n} Bit
+backup.single_name_tip = Einzelsong: die Datei heißt wie der Song
+backup.profile = Mix-Profil
+backup.profile_hint = Gilt nur für diesen Export; mit jedem Song vorhörbar
+backup.link_tip = LINK: der Kanal hat links und rechts denselben Pegel und dasselbe Mute und bewegt sich auf beiden Seiten mit. Beim Einschalten übernimmt die andere Seite die Werte dieser Seite.
+backup.play_song_tip = Die Songs der Bibliothek in den Player laden und den gewählten Song abspielen
+backup.choose_song = Einen Song wählen.
+backup.cannot_resample = Samplerate {from} Hz kann nicht in {to} Hz umgerechnet werden
 backup.n_songs = {n} Songs
 backup.target_folder = Zielordner
-backup.choose_folder = Den Ordner für die MP3s wählen
-backup.folder_title = Zielordner für die MP3s
+backup.choose_folder = Den Ordner für die Stereo-Dateien wählen
+backup.folder_title = Zielordner für die Stereo-Dateien
 backup.file_names = Dateinamen
 backup.pattern_tip = {nr} = Position in der Playlist (01, 02, ...), {song} = Song-Name, {playlist} = Playlist-Name
 backup.format = MP3 192 kbit/s CBR, Stereo, beste Qualität
-backup.export = MP3s exportieren
+backup.export = Exportieren
 backup.left_side = Linke Seite
 backup.left = Links
 backup.right_side = Rechte Seite
@@ -439,17 +455,17 @@ backup.preview = Vorhören
 backup.play = Play
 backup.play_tip = Die Playlist in den Player laden und den gewählten Song abspielen
 backup.listen = Abhören
-backup.mon_both_tip = Beide Seiten, wie im MP3
+backup.mon_both_tip = Beide Seiten, wie in der Datei
 backup.mon_left = Nur links
 backup.mon_left_tip = Nur die linke Seite, auf beiden Lautsprechern
 backup.mon_right = Nur rechts
 backup.mon_right_tip = Nur die rechte Seite, auf beiden Lautsprechern
-backup.clip_tip = Eine Seite ging über 0 dBFS (das MP3 würde übersteuern). Klicken zum Zurücksetzen.
-backup.other_playlist = Der Player spielt eine andere Playlist (Probe-Tab); Play lädt diese hier.
+backup.clip_tip = Eine Seite ging über 0 dBFS (die Datei würde übersteuern). Klicken zum Zurücksetzen.
+backup.other_playlist = Der Player spielt gerade etwas anderes (Probe-Tab); Play lädt die Songs von hier.
 backup.progress = Song {n} von {total}: {name}
 backup.cancelled = Export abgebrochen.
 backup.errors = Export mit {n} Fehler(n) beendet.
-backup.done = {n} MP3(s) in {time} nach {dir} geschrieben.
+backup.done = {n} Datei(en) in {time} nach {dir} geschrieben.
 backup.close_report = Bericht schließen
 backup.choose_playlist = Eine Playlist wählen.
 backup.choose_target = Einen Zielordner wählen.
@@ -557,8 +573,8 @@ mix.exists = Es gibt schon einen Mix „{name}“.
 mix.last = Der letzte Mix kann nicht gelöscht werden.
 
 # Library: MP3 backup
-backup.midi_not_in_mp3 = Die MIDI-Datei des Songs ist nicht Teil des MP3
-backup.silent = Keine Spur erreicht die linke oder rechte Seite: das MP3 ist stumm
+backup.midi_not_in_mp3 = Die MIDI-Datei des Songs ist nicht Teil der Stereo-Datei
+backup.silent = Keine Spur erreicht die linke oder rechte Seite: die Datei ist stumm
 backup.no_rate = der Song hat keine Samplerate
 backup.encoder = MP3-Encoder: {err}
 backup.encoder_create = kann nicht erstellt werden

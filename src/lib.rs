@@ -17,6 +17,7 @@ pub mod backup_mix;
 #[cfg(feature = "mp3")]
 pub mod backup;
 pub mod mix;
+pub mod resample;
 pub mod path_key;
 pub mod bandpack;
 pub mod project_lib;
@@ -3310,7 +3311,7 @@ mod tests {
 
         // the backup settings: saved with the rest, save_backup only replaces them
         let mut backup = backup_mix::BackupSettings { dir: "D:\\MP3".into(), pattern: "{nr}_{song}".into(), ..Default::default() };
-        backup.mix.right.set_level(15, -2.0);
+        backup.mix_mut().right.set_level(15, -2.0);
         save_backup(&path, &backup).unwrap();
         let s = load_config(&path);
         assert_eq!(s.backup, backup);

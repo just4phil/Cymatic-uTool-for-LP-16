@@ -59,8 +59,9 @@ Das **Handbuch** mit dem ganzen Funktionsumfang liegt als einzelne HTML-Datei in
   Songs übernehmen ihn (Handbuch, Abschnitt „Setlist drucken“).
 - **Probe-Player:** spielt Songs und Playlists der Bibliothek über einen wählbaren
   Audioausgang ab, mit einem 16-Kanal-Proben-Mix, siehe [Probe-Player](#probe-player).
-- **Backup-MP3s:** schreibt für jeden Song einer Playlist eine Stereo-MP3 (links Backings,
-  rechts Klick) als Notfall-Backup, siehe [Export Stereo-MP3](#export-stereo-mp3-backup-für-den-notfall).
+- **Stereo-Export:** schreibt für jeden Song einer Setlist, oder für einen Einzelsong, eine
+  Stereo-MP3 oder -WAV (z. B. links Backings, rechts Klick) als Notfall-Backup, mit benannten
+  Mix-Profilen, siehe [Export Stereo](#export-stereo-mp3-oder-wav-z-b-als-backup-für-den-notfall).
 
 ## Voraussetzungen
 
@@ -408,45 +409,61 @@ Sprung, Songwechsel und beim Beenden des Programms. Dateien ohne Noten senden ni
 **Behringer XR18:** den XR18 über USB anschließen und hier seinen MIDI-Port wählen. Der XR18 gibt die
 Nachrichten von seinem MIDI-Out an den Modeler weiter.
 
-## Export Stereo-MP3: Backup für den Notfall
+## Export Stereo: MP3 oder WAV, z. B. als Backup für den Notfall
 
 Fällt der LP-16 beim Konzert aus, läuft die Show vom Handy oder MP3-Player weiter: Der Reiter
-**Export Stereo-MP3** schreibt für jeden Song einer Playlist eine Stereo-MP3, deren beiden
+**Export Stereo** schreibt für jeden Song einer **Setlist** (oder für einen **Einzelsong**) eine Stereo-Datei, deren beiden
 Seiten zwei getrennte Mono-Mischungen der 16 LP-16-Ausgänge sind – typischerweise **links die
 Backings** (Synths, Samples …) und **rechts Klick und Cues**. So bekommt das Publikum die
 Backings über die PA und der Drummer den Klick auf den Kopfhörer.
 
 - **Zwei Mixer:** „Linke Seite“ und „Rechte Seite“ haben je 16 Kanalzüge (Pegel, Mute) und einen
   Master. Am Anfang ist alles *off*; was auf eine Seite soll, wird hochgezogen. Ein Kanal kann auf
-  beiden Seiten liegen. Züge, die auf einer Seite ankommen, sind farbig, und die Zeile über den
+  beiden Seiten liegen. **LINK** (neben M) gibt einem Kanal links und rechts denselben Pegel und
+  dasselbe Mute und bewegt ihn auf beiden Seiten; beim Einschalten übernimmt die andere Seite die
+  Werte der Seite, auf der geklickt wurde. Züge, die auf einer Seite ankommen, sind farbig, und die Zeile über den
   Mixern zeigt, welche Ausgänge links, rechts, auf beiden oder gar nicht landen. Die Namen der
   Züge stammen aus den Songs der gewählten Playlist und werden umgebrochen, damit sie ganz lesbar
   sind; ein Doppelklick auf einen Namen benennt den Kanal um (für beide Seiten, gespeichert;
-  leer = wieder der Name aus den Songs). Die Mischung ist global (für alle Songs).
+  leer = wieder der Name aus den Songs).
+- **Mix-Profile:** Die Mischung beider Seiten ist ein benanntes Profil, wie die Presets des
+  Proben-Mixes, aber nur für diesen Export: Neu, Kopie, Umbenennen, Löschen und Zurücksetzen
+  funktionieren wie dort, jede Änderung wird gespeichert. Ein Profil gilt für alle Songs;
+  exportiert wird das gewählte. Mit jedem beliebigen Song vorhören (Quelle *Einzelsong*), mischen,
+  und das Profil steht für jede Setlist bereit.
+- **Quelle:** *Setlist* (eine Playlist, alle Songs nummeriert) oder *Einzelsong* (ein beliebiger
+  Song der Bibliothek; die Datei heißt wie der Song). Der Export läuft im Stapel, eine Datei
+  nach der anderen.
 - **Vorhören:** Die Leiste „Vorhören“ oben ist der Probe-Player: Song wählen, Play/Pause, Stop,
   ±10 s, vorheriger/nächster Song, und in der Zeitleiste klicken oder ziehen, um zu springen.
-  Solange der Reiter offen ist, spielt der Player mit dem Backup-Mix – also genau das, was in die
-  MP3 kommt. Mit „L + R“, „Nur links“ und „Nur rechts“ hört man beide Seiten wie in der MP3 oder
-  nur eine Seite auf beiden Lautsprechern. Die Kanalzüge zeigen Pegel, die CLIP-Anzeige leuchtet,
+  Solange der Reiter offen ist, spielt der Player mit dem gewählten Profil – also genau das, was
+  in die Datei kommt. Mit „L + R“, „Nur links“ und „Nur rechts“ hört man beide Seiten wie in der
+  Datei oder nur eine Seite auf beiden Lautsprechern. Bei *Einzelsong* hat der Player die Songs
+  der Bibliothek geladen; wechselt er den Song, folgt die Auswahl. Die Kanalzüge zeigen Pegel, die CLIP-Anzeige leuchtet,
   wenn eine Seite übersteuern würde. Im Reiter Probe gilt wieder der Proben-Mix.
 - **Song-Mix:** Die uTool2-Mixerwerte eines Songs (siehe [Song-Mix](#song-mix)) wirken wie im
   Probe-Player: Pegel des Backup-Mixers + Pegel des Songs, eine gemutete Spur bleibt stumm.
-- **Format:** MP3, 192 kbit/s CBR, LAME-Qualität 0 (die beste), echtes Stereo (kein
+- **Format:** *MP3*: 192 kbit/s CBR, LAME-Qualität 0 (die beste), echtes Stereo (kein
   Joint-Stereo, damit nichts vom Klick in die Backing-Seite übersprechen kann), Samplerate wie der
-  Song (44,1 oder 48 kHz). Die MIDI-Datei eines Songs ist nicht Teil der MP3.
+  Song (44,1 oder 48 kHz). *WAV*: PCM, 44,1 oder 48 kHz, 16 oder 24 Bit; Songs mit anderer
+  Samplerate werden umgerechnet (gefenstertes Sinc, ca. −90 dB), 16 Bit bekommt TPDF-Dither. Die
+  MIDI-Datei eines Songs ist nicht Teil der Datei.
 - **Dateinamen:** Das Namensschema kennt `{nr}` (Position in der Playlist, mindestens
   zweistellig: 01, 02 …), `{song}` und `{playlist}`; Standard ist `{nr} {song}`. Zeichen, die
   Windows nicht erlaubt, werden zu `_`, doppelte Namen bekommen ` (2)`. Eine Vorschau zeigt den
   ersten Dateinamen. Vorhandene Dateien gleichen Namens werden überschrieben.
-- **ID3-Tags:** Titel = Songname, Album = Playlistname, Track = Position/Anzahl.
+- **Tags:** Titel = Songname, Album = Playlistname, Track = Position/Anzahl (MP3: ID3, WAV:
+  LIST/INFO); beim Einzelsong nur der Titel.
 - **Übersteuerung:** Geht eine Seite über 0 dBFS, wird hart begrenzt; der Bericht nennt den
   Spitzenpegel und die Anzahl begrenzter Samples. Dann den Master der Seite absenken und neu
   exportieren.
 - **Bericht:** pro Song Dauer, Fehler und Hinweise (ausgelassene Spuren, MIDI, Übersteuerung).
-  Abbrechen ist jederzeit möglich; eine angefangene MP3 bleibt nicht liegen.
+  Abbrechen ist jederzeit möglich; eine angefangene Datei bleibt nicht liegen.
 
-Mixer, Zielordner und Namensschema werden in `lp16-tool.toml` gespeichert (`backup_dir`,
-`backup_pattern`, `backup.left.*`, `backup.right.*`). Ein Song von 5 Minuten mit 16 Spuren
+Profile, Format, Zielordner und Namensschema werden in `lp16-tool.toml` gespeichert
+(`backup_dir`, `backup_pattern`, `backup_format`, `backup_wav`, `backup.mix.*`,
+`backup_mix_active`); die einzelne Mischung älterer Versionen (`backup.left.*`, `backup.right.*`)
+wird zum Profil „Default“. Ein Song von 5 Minuten mit 16 Spuren
 braucht etwa 2 Sekunden.
 
 ## Kommandozeile
@@ -530,8 +547,9 @@ Dateien auf dem Stick beschädigt sein könnten. Gelöscht wird auf dem Stick ni
 | `src/wav_tail.rs` | Songende prüfen (Clipping, harter Abbruch) und mit Fade-out reparieren, Backup als `.orig.wav` |
 | `src/sync.rs` | Stick Sync: `plan` (was ein Export tun würde), `run` (exportieren und prüfen). Kommandozeile und Oberfläche nutzen denselben Ablauf. |
 | `src/mix.rs` | Der Proben-Mix: Kanalzüge, Presets, Config-Zeilen, Speicher-Timer |
-| `src/backup_mix.rs` | Der Backup-Mix für die Stereo-MP3s: linke und rechte Seite, Config-Zeilen, Namensschema |
-| `src/backup.rs` | Rendert einen Song in die Backup-MP3 (Mischen, Begrenzen, LAME, ID3-Tag) (Feature `mp3`) |
+| `src/backup_mix.rs` | Der Stereo-Export: Mix-Profile (linke und rechte Seite), Dateiformat, Config-Zeilen, Namensschema |
+| `src/backup.rs` | Rendert einen Song in die Stereo-Datei (Mischen, Begrenzen; MP3 mit LAME und ID3, WAV mit Dither und LIST/INFO) (Feature `mp3`) |
+| `src/resample.rs` | Samplerate-Wandlung für den WAV-Export (Kaiser-gefenstertes Sinc, polyphas) |
 | `src/rehearsal.rs` | Abspiel-Engine des Probe-Players (Lesen, Mischen, Pegelanzeigen, Transport, Playlist-Warteschlange mit Markierung, Autoplay und Vorladen), unabhängig von jedem Audiogerät (Feature `player`) |
 | `src/rehearsal_queue.rs` | Die Warteschlange des Players: Einträge, der Briefkasten, der Songs für die Engine öffnet, Zeilen der Songliste (Feature `player`) |
 | `src/rehearsal_midi.rs` | MIDI der Engine: Events als Frames, die Nachrichten eines Blocks, Chasing (Feature `player`) |
@@ -547,7 +565,7 @@ Dateien auf dem Stick beschädigt sein könnten. Gelöscht wird auf dem Stick ni
 | `src/gui_audio.rs` | Der Bereich „Audioausgabe“ im Reiter Einstellungen |
 | `src/gui_midi.rs` | Der Bereich „MIDI-Ausgabe“ im Reiter Einstellungen |
 | `src/i18n.rs` | Übersetzungen: `tr!("key")` holt die Texte aus `lang/*.lang` in der gewählten Sprache |
-| `src/gui_backup.rs` | Der Reiter Export Stereo-MP3 |
+| `src/gui_backup.rs` | Der Reiter Export Stereo |
 
 Es gibt keine Abhängigkeiten außer `eframe` und `rfd` für die Oberfläche sowie `cpal`, `rtrb` und `midir`
 für den Probe-Player (Feature `player`, wird von `gui` eingeschaltet) und `mp3lame-encoder` (LAME, LGPL)

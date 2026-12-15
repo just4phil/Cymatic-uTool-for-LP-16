@@ -377,6 +377,12 @@ impl Session {
         self.playlist.is_none() && !self.loaded_songs.is_empty()
     }
 
+    /// The library list ("single song") is loaded (also for the preview
+    /// of the stereo export).
+    pub fn library_is_loaded(&self) -> bool {
+        self.library_loaded()
+    }
+
     /// The library has songs for "single song".
     pub fn has_library_songs(&self) -> bool {
         !self.library_songs.is_empty()
@@ -764,6 +770,20 @@ impl Session {
     pub fn preview_song(&mut self, name: &str, index: usize, play: bool) {
         if self.playlist.as_deref() != Some(name) {
             self.play_playlist(name);
+        }
+        if play {
+            self.start(index, true, false);
+        } else {
+            self.click_song(index);
+        }
+    }
+
+    /// Song `index` of the library list (the songs given to
+    /// `set_library_songs`): the list is loaded if it is not loaded, then
+    /// the song is started (`play`) or loaded stopped at its beginning.
+    pub fn preview_library_song(&mut self, index: usize, play: bool) {
+        if !self.library_loaded() {
+            self.play_library();
         }
         if play {
             self.start(index, true, false);

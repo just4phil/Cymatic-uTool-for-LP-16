@@ -64,7 +64,7 @@ common.not_usable_wav = not a usable WAV file
 tab.home = Home
 tab.rehearsal = Rehearsal
 tab.export = Export
-tab.backup = Export Stereo-MP3
+tab.backup = Export to Stereo
 tab.import = Import
 tab.edit_target = Edit Target
 tab.settings = Settings
@@ -421,16 +421,32 @@ mixer.name_tip_auto = {name}\nDouble-click: rename (for all songs)
 mixer.name_tip_own = {name}\nDouble-click: rename; empty = no name
 mixer.name_tip_both = {name}\nIn the songs: {songs}\nDouble-click: rename; empty = the song name
 
-# Export Stereo-MP3
+# Export to stereo
 backup.routing = Left: {left}     Right: {right}     Both: {both}     Not used: {none}
+backup.source = Source
+backup.src_setlist = Setlist
+backup.src_song = Single song
+backup.file_format = Format
+backup.wav_tip = WAV (PCM, uncompressed)
+backup.wav_note = Stereo; songs at another sample rate are converted, 16 bit with dither
+backup.rate_44 = 44.1 kHz
+backup.rate_48 = 48 kHz
+backup.bits = {n} bit
+backup.single_name_tip = Single song: the file is named after the song
+backup.profile = Mix profile
+backup.profile_hint = Only for this export; can be previewed with any song
+backup.link_tip = LINK: the channel has the same level and mute on the left and the right and moves on both sides. When it is switched on, the other side takes the values of this side.
+backup.play_song_tip = Load the songs of the library into the player and play the chosen song
+backup.choose_song = Choose a song.
+backup.cannot_resample = Sample rate {from} Hz cannot be converted to {to} Hz
 backup.n_songs = {n} songs
 backup.target_folder = Target folder
-backup.choose_folder = Choose the folder for the MP3s
-backup.folder_title = Target folder for the MP3s
+backup.choose_folder = Choose the folder for the stereo files
+backup.folder_title = Target folder for the stereo files
 backup.file_names = File names
 backup.pattern_tip = {nr} = position in the playlist (01, 02, ...), {song} = song name, {playlist} = playlist name
 backup.format = MP3 192 kbit/s CBR, stereo, best quality
-backup.export = Export MP3s
+backup.export = Export
 backup.left_side = Left side
 backup.left = Left
 backup.right_side = Right side
@@ -439,17 +455,17 @@ backup.preview = Preview
 backup.play = Play
 backup.play_tip = Load the playlist into the player and play the chosen song
 backup.listen = Listen to
-backup.mon_both_tip = Both sides, as in the MP3
+backup.mon_both_tip = Both sides, as in the file
 backup.mon_left = Left only
 backup.mon_left_tip = Only the left side, on both speakers
 backup.mon_right = Right only
 backup.mon_right_tip = Only the right side, on both speakers
-backup.clip_tip = A side went above 0 dBFS (the MP3 would be clipped). Click to reset.
-backup.other_playlist = The player is playing another playlist (Rehearsal tab); Play loads this one.
+backup.clip_tip = A side went above 0 dBFS (the file would be clipped). Click to reset.
+backup.other_playlist = The player is playing something else (Rehearsal tab); Play loads the songs from here.
 backup.progress = Song {n} of {total}: {name}
 backup.cancelled = Export cancelled.
 backup.errors = Export finished with {n} error(s).
-backup.done = {n} MP3(s) written to {dir} in {time}.
+backup.done = {n} file(s) written to {dir} in {time}.
 backup.close_report = Close report
 backup.choose_playlist = Choose a playlist.
 backup.choose_target = Choose a target folder.
@@ -557,8 +573,8 @@ mix.exists = There is already a mix "{name}".
 mix.last = The last mix cannot be deleted.
 
 # Library: MP3 backup
-backup.midi_not_in_mp3 = The MIDI file of the song is not part of the MP3
-backup.silent = No track reaches the left or the right side: the MP3 is silent
+backup.midi_not_in_mp3 = The MIDI file of the song is not part of the stereo file
+backup.silent = No track reaches the left or the right side: the file is silent
 backup.no_rate = the song has no sample rate
 backup.encoder = MP3 encoder: {err}
 backup.encoder_create = cannot be created
