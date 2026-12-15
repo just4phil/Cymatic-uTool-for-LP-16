@@ -227,18 +227,34 @@ pub fn has_song_mix(project: &SongProject) -> bool {
     })
 }
 
+/// Links between neighbouring strips: `[k]` couples strip k and k + 1.
+pub type Links = [bool; STRIPS - 1];
+
 /// A named preset.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RehearsalMix {
     pub name: String,
     pub master_db: f32,
     pub strips: [Strip; STRIPS],
+    /// Linked pairs of neighbouring strips (a stereo pair): `links[k]`
+    /// couples strip k (left) and k + 1 (right). A strip is in one pair at
+    /// most. Only the editing is coupled; the engine sees plain strips.
+    pub links: Links,
+}
+
+/// 0.1 dB steps, as the faders set them.
+fn round_db(db: f32) -> f32 {
+    if db.is_finite() {
+        (db * 10.0).round() / 10.0
+    } else {
+        db
+    }
 }
 
 impl RehearsalMix {
-    /// All strips 0 dB, centre, no mute or solo, master 0 dB.
+    /// All strips 0 dB, centre, no mute or solo, no links, master 0 dB.
     pub fn neutral(name: &str) -> RehearsalMix {
-        RehearsalMix { name: name.to_string(), master_db: 0.0, strips: [Strip::default(); STRIPS] }
+        RehearsalMix { name: name.to_string(), master_db: 0.0, strips: [Strip::default(); STRIPS], links: [false; STRIPS - 1] }
     }
 
     pub fn params(&self) -> MixParams {
@@ -246,31 +262,103 @@ impl RehearsalMix {
     }
 
     pub fn is_neutral(&self) -> bool {
-        self.params() == MixParams::default()
+        self.params() == MixParams::default() && !self.links.iter().any(|l| *l)
+    }
+
+    /// Strip k is linked with strip k + 1.
+    pub fn linked(&self, k: usize) -> bool {
+        self.links.get(k).copied().unwrap_or(false)
+    }
+
+    /// The strip linked with `strip`, if any.
+    pub fn partner(&self, strip: usize) -> Option<usize> {
+        if self.linked(strip) {
+            Some(strip + 1)
+        } else if strip > 0 && self.linked(strip - 1) {
+            Some(strip - 1)
+        } else {
+            None
+        }
+    }
+
+    /// Link strip k with strip k + 1, or undo the link. Linking pans the
+    /// pair fully left (k) and right (k + 1) and undoes the links of the
+    /// neighbours (a strip is in one pair at most); the levels keep their
+    /// difference. Undoing it leaves the values as they are.
+    pub fn set_link(&mut self, k: usize, on: bool) {
+        if k + 1 >= STRIPS {
+            return;
+        }
+        self.links[k] = on;
+        if on {
+            if k > 0 {
+                self.links[k - 1] = false;
+            }
+            if k + 1 < STRIPS - 1 {
+                self.links[k + 1] = false;
+            }
+            self.strips[k].pan = -PAN_MAX;
+            self.strips[k + 1].pan = PAN_MAX;
+        }
     }
 
     /// Setters limit the value to its range; a strip beyond 15 is ignored.
+    /// A linked strip moves its partner too: the level by the same amount
+    /// (the difference stays; neither leaves the range, off turns both
+    /// off), the pan mirrored, mute and solo alike.
     pub fn set_level(&mut self, strip: usize, db: f32) {
-        if let Some(s) = self.strips.get_mut(strip) {
-            s.level_db = clamp_db(db);
+        if strip >= STRIPS {
+            return;
+        }
+        let db = clamp_db(db);
+        let Some(o) = self.partner(strip) else {
+            self.strips[strip].level_db = db;
+            return;
+        };
+        let (old, other) = (self.strips[strip].level_db, self.strips[o].level_db);
+        if db == f32::NEG_INFINITY || (old == f32::NEG_INFINITY && other == f32::NEG_INFINITY) {
+            // off: both off; up from both off: both alike
+            self.strips[strip].level_db = db;
+            self.strips[o].level_db = db;
+        } else if old.is_finite() && other.is_finite() {
+            let diff = other - old;
+            let db = db.clamp(LEVEL_MIN_DB.max(LEVEL_MIN_DB - diff), LEVEL_MAX_DB.min(LEVEL_MAX_DB - diff));
+            self.strips[strip].level_db = round_db(db);
+            self.strips[o].level_db = clamp_db(round_db(db + diff));
+        } else {
+            // only one of them is off: there is no difference to keep
+            self.strips[strip].level_db = db;
         }
     }
 
     pub fn set_pan(&mut self, strip: usize, pan: i32) {
-        if let Some(s) = self.strips.get_mut(strip) {
-            s.pan = pan.clamp(-PAN_MAX, PAN_MAX);
+        if strip >= STRIPS {
+            return;
+        }
+        let pan = pan.clamp(-PAN_MAX, PAN_MAX);
+        self.strips[strip].pan = pan;
+        if let Some(o) = self.partner(strip) {
+            self.strips[o].pan = -pan;
         }
     }
 
     pub fn set_mute(&mut self, strip: usize, mute: bool) {
-        if let Some(s) = self.strips.get_mut(strip) {
-            s.mute = mute;
+        if strip >= STRIPS {
+            return;
+        }
+        self.strips[strip].mute = mute;
+        if let Some(o) = self.partner(strip) {
+            self.strips[o].mute = mute;
         }
     }
 
     pub fn set_solo(&mut self, strip: usize, solo: bool) {
-        if let Some(s) = self.strips.get_mut(strip) {
-            s.solo = solo;
+        if strip >= STRIPS {
+            return;
+        }
+        self.strips[strip].solo = solo;
+        if let Some(o) = self.partner(strip) {
+            self.strips[o].solo = solo;
         }
     }
 
@@ -466,6 +554,11 @@ impl MixLibrary {
                     s.solo as u8
                 ));
             }
+            // the left strip of each linked pair, "1 5"
+            let links: Vec<String> = (0..STRIPS - 1).filter(|k| m.linked(*k)).map(|k| (k + 1).to_string()).collect();
+            if !links.is_empty() {
+                t.push_str(&format!("mix.{}.link = \"{}\"\r\n", n, links.join(" ")));
+            }
         }
         t.push_str(&format!("mix_active = \"{}\"\r\n", self.active_name()));
         t
@@ -535,6 +628,15 @@ impl MixParser {
         } else if field == "master" {
             if let Some(db) = parse_db(value) {
                 self.entries.entry(n).or_insert_with(entry).1.master_db = db;
+            }
+        } else if field == "link" {
+            // the left strips of the linked pairs, "1 5"; numbers out of
+            // range and pairs that overlap an earlier one are ignored
+            let links = &mut self.entries.entry(n).or_insert_with(entry).1.links;
+            for k in value.split_whitespace().filter_map(|k| k.parse::<usize>().ok()) {
+                if (1..STRIPS).contains(&k) && !links[k - 1] && !(k >= 2 && links[k - 2]) && !(k < STRIPS - 1 && links[k]) {
+                    links[k - 1] = true;
+                }
             }
         } else if let Some(k) = field.strip_prefix("ch").and_then(|k| k.parse::<usize>().ok()) {
             if (1..=STRIPS).contains(&k) {
@@ -753,6 +855,93 @@ mod tests {
         assert_eq!(m.strips[3].level_db, 0.0);
         assert_eq!((m.strips[0].pan, m.strips[1].pan), (127, -127));
         assert_eq!(m.master_db, 6.0);
+    }
+
+    #[test]
+    fn linking_pans_the_pair_apart_and_keeps_the_level_difference() {
+        let mut m = RehearsalMix::neutral("t");
+        m.set_level(2, -3.0);
+        m.set_level(3, -6.0);
+        m.set_link(2, true);
+        assert!(m.linked(2));
+        assert_eq!((m.partner(2), m.partner(3), m.partner(4)), (Some(3), Some(2), None));
+        assert_eq!((m.strips[2].pan, m.strips[3].pan), (-PAN_MAX, PAN_MAX));
+        assert_eq!((m.strips[2].level_db, m.strips[3].level_db), (-3.0, -6.0), "linking keeps the levels");
+        // either fader moves both, the difference stays
+        m.set_level(2, -1.0);
+        assert_eq!((m.strips[2].level_db, m.strips[3].level_db), (-1.0, -4.0));
+        m.set_level(3, -10.0);
+        assert_eq!((m.strips[2].level_db, m.strips[3].level_db), (-7.0, -10.0));
+        // at the top the louder one stops at +6 dB, so the difference stays
+        m.set_level(3, 6.0);
+        assert_eq!((m.strips[2].level_db, m.strips[3].level_db), (6.0, 3.0));
+        // and at the bottom the quieter one at -60 dB
+        m.set_level(2, -60.0);
+        assert_eq!((m.strips[2].level_db, m.strips[3].level_db), (-57.0, -60.0));
+        // off turns both off, up from there both alike
+        m.set_level(2, f32::NEG_INFINITY);
+        assert_eq!((m.strips[2].level_db, m.strips[3].level_db), (f32::NEG_INFINITY, f32::NEG_INFINITY));
+        m.set_level(3, -2.0);
+        assert_eq!((m.strips[2].level_db, m.strips[3].level_db), (-2.0, -2.0));
+        // mute and solo alike, pan mirrored
+        m.set_mute(3, true);
+        assert!(m.strips[2].mute && m.strips[3].mute);
+        m.set_solo(2, true);
+        assert!(m.strips[2].solo && m.strips[3].solo);
+        m.set_pan(2, -60);
+        assert_eq!((m.strips[2].pan, m.strips[3].pan), (-60, 60));
+        // the neighbours are not touched
+        assert_eq!(m.strips[1], Strip::default());
+        assert_eq!(m.strips[4], Strip::default());
+        // unlinked: each on its own again, the values stay
+        m.set_link(2, false);
+        assert!(m.partner(2).is_none());
+        m.set_level(2, 0.0);
+        assert_eq!((m.strips[2].level_db, m.strips[3].level_db), (0.0, -2.0));
+        assert_eq!((m.strips[2].pan, m.strips[3].pan), (-60, 60));
+    }
+
+    #[test]
+    fn a_strip_is_in_one_link_at_most() {
+        let mut m = RehearsalMix::neutral("t");
+        m.set_link(0, true);
+        m.set_link(1, true); // strip 2 with 3: undoes 1 with 2
+        assert_eq!(m.links[..3], [false, true, false]);
+        m.set_link(2, true); // strip 3 with 4: undoes 2 with 3
+        assert_eq!(m.links[..3], [false, false, true]);
+        m.set_link(0, true); // 1 with 2 does not touch 3 with 4
+        assert_eq!(m.links[..3], [true, false, true]);
+        m.set_link(14, true);
+        assert!(m.linked(14) && m.partner(15) == Some(14));
+        m.set_link(15, true); // there is no strip 17: ignored
+        m.set_link(99, true);
+        assert!(!m.linked(15));
+        assert!(!m.is_neutral());
+        m.links = [false; STRIPS - 1];
+        for k in 0..STRIPS {
+            m.set_pan(k, 0);
+        }
+        assert!(m.is_neutral());
+    }
+
+    #[test]
+    fn links_are_saved_and_read() {
+        let mut lib = MixLibrary::default();
+        lib.active_mut().set_link(0, true);
+        lib.active_mut().set_link(4, true);
+        lib.new_mix();
+        let text = lib.to_config_text();
+        assert!(text.contains("mix.1.link = \"1 5\"\r\n"), "{}", text);
+        assert!(!text.contains("mix.2.link"), "nothing linked: no line");
+        assert_eq!(parse(&text), lib);
+        // broken numbers, numbers out of range and overlapping pairs are left out
+        let lib = parse("mix.1.name = \"A\"\nmix.1.link = \"x 0 16 3 4 2 15\"\n");
+        let linked: Vec<usize> = (0..STRIPS - 1).filter(|k| lib.active().linked(*k)).collect();
+        assert_eq!(linked, [2, 14]);
+        // reset undoes the links
+        let mut lib = lib;
+        lib.reset_active();
+        assert!(lib.active().is_neutral());
     }
 
     #[test]

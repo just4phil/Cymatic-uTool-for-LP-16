@@ -263,6 +263,13 @@ used.
   (−127 to +127 like uTool2, constant power law; drag up or down, double-click = centre), the
   level in dB, a fader with a dB scale (−60 to +6 dB, the very bottom is "off", double-click =
   0 dB) and a level meter.
+- **Linking channels (stereo pair):** below the track names, a chain symbol sits between two
+  neighbouring strips (grey = off). A click links the two: they are panned fully left and right,
+  fader and typed level move both (a level difference stays; the louder one stops at +6 dB, the
+  quieter one at −60 dB; "off" turns both off), Mute and Solo switch both, and the pan knob is
+  mirrored. A strip is in one pair at most: switching on the link to the neighbour on its other
+  side switches the old one off. Another click unlinks, the values stay. The links belong to the
+  preset.
 - **Typing a level:** double-click the dB value above the fader and type it, e.g. `-0.5`, `-0,5`,
   `+3`, `-12 dB`, or `-inf` / `off`. Enter or a click elsewhere takes it, Esc cancels.
 - The fader is finer in the range that matters: −10 dB to +6 dB take 60 % of its travel
@@ -274,12 +281,12 @@ used.
 - Changes act at once during playback without clicks (the gains move over 10 ms).
 - **Presets** are named mixes: choose one in the list, **New** (neutral, "Mix N"), **Copy**,
   **Rename**, **Delete** (the last one cannot be deleted) and **Reset** (back to neutral: all
-  strips 0 dB, centre, no Mute/Solo, master 0 dB). Names must be unique and not empty, and must
+  strips 0 dB, centre, no Mute/Solo, no links, master 0 dB). Names must be unique and not empty, and must
   not contain a double quote or a line break.
 - The presets are saved automatically in `lp16-tool.toml` (at most once per second after a
   change, and always when the program ends) as `mix.<n>.name`, `mix.<n>.master`,
-  `mix.<n>.ch<k> = "<level> <pan> <mute> <solo>"` (level with one decimal or `off`) and
-  `mix_active`.
+  `mix.<n>.ch<k> = "<level> <pan> <mute> <solo>"` (level with one decimal or `off`),
+  `mix.<n>.link = "1 5"` (the left strip of each linked pair, here 1+2 and 5+6) and `mix_active`.
 - **The rehearsal mix is not exported.** It never goes into a `.songprj`, a playlist, a
   `song.set` or a `.play`, and not onto the stick.
 

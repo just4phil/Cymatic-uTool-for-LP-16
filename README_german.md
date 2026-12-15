@@ -267,6 +267,13 @@ ausgegraut („—“), lässt sich aber trotzdem bedienen.
   Pan-Drehregler (−127 bis +127 wie in uTool2, Constant-Power-Gesetz; nach oben oder unten ziehen,
   Doppelklick = Mitte), der Pegel in dB, ein Fader mit dB-Skala (−60 bis +6 dB, ganz unten „off“,
   Doppelklick = 0 dB) und eine Pegelanzeige.
+- **Kanäle koppeln (Stereo-Paar):** Unter den Spurnamen sitzt zwischen zwei benachbarten Kanalzügen
+  ein Kettensymbol (grau = aus). Ein Klick koppelt die beiden: Sie werden ganz nach links und
+  rechts gepannt, Fader und dB-Eingabe bewegen beide (eine Pegeldifferenz bleibt erhalten; der
+  lautere stoppt bei +6 dB, der leisere bei −60 dB; „off“ schaltet beide aus), Mute und Solo
+  schalten beide, der Pan-Regler wird gespiegelt. Ein Kanalzug gehört höchstens zu einem Paar:
+  Wird der Link zum Nachbarn auf der anderen Seite eingeschaltet, geht der bisherige aus. Ein
+  erneuter Klick entkoppelt, die Werte bleiben. Die Links gehören zum Preset.
 - **Pegel eintippen:** Doppelklick auf den dB-Wert über dem Fader, dann z. B. `-0.5`, `-0,5`, `+3`,
   `-12 dB` oder `-inf` / `off` eingeben. Enter oder ein Klick daneben übernimmt, Esc bricht ab.
 - Der Fader ist im wichtigen Bereich feiner: −10 dB bis +6 dB nehmen 60 % des Wegs ein (0 dB liegt
@@ -277,11 +284,12 @@ ausgegraut („—“), lässt sich aber trotzdem bedienen.
   Panorama; sie fallen mit 20 dB pro Sekunde ab.
 - Änderungen wirken sofort während der Wiedergabe und ohne Knacken (die Pegel laufen über 10 ms).
 - **Presets** sind benannte Mixe: in der Liste wählen, **Neu** (neutral, „Mix N“), **Kopieren**, **Umbenennen**, **Löschen** (das letzte lässt sich nicht löschen) und **Zurücksetzen** (zurück auf neutral:
-  alle Kanalzüge 0 dB, Mitte, kein Mute/Solo, Master 0 dB). Namen müssen eindeutig und nicht leer
+  alle Kanalzüge 0 dB, Mitte, kein Mute/Solo, keine Links, Master 0 dB). Namen müssen eindeutig und nicht leer
   sein und dürfen kein Anführungszeichen `"` und keinen Zeilenumbruch enthalten.
 - Die Presets werden automatisch in `lp16-tool.toml` gespeichert (nach einer Änderung höchstens
   einmal pro Sekunde und immer beim Beenden) als `mix.<n>.name`, `mix.<n>.master`,
-  `mix.<n>.ch<k> = "<Pegel> <Pan> <Mute> <Solo>"` (Pegel mit einer Nachkommastelle oder `off`) und
+  `mix.<n>.ch<k> = "<Pegel> <Pan> <Mute> <Solo>"` (Pegel mit einer Nachkommastelle oder `off`),
+  `mix.<n>.link = "1 5"` (der linke Kanal jedes gekoppelten Paars, hier 1+2 und 5+6) und
   `mix_active`.
 - **Der Proben-Mix wird nicht exportiert.** Er landet nie in einer `.songprj`, einer Playlist,
   einer `song.set` oder einer `.play` und nicht auf dem Stick.

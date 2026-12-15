@@ -416,6 +416,8 @@ mixer.level_edit_tip = Doppelklick: Pegel eingeben (z. B. -0.5, -inf)
 mixer.level_tip = Pegel. Doppelklick: 0 dB
 mixer.pan_tip = Pan: {pan}. Nach oben oder unten ziehen, Doppelklick: Mitte
 mixer.pan_song_tip = Pan: {pan} (des Proben-Mixes; das Pan des Songs wird nicht verwendet)
+mixer.link_tip = Kanal {a} und {b} koppeln (Stereo-Paar): Pan ganz links/rechts, Fader, Mute und Solo bewegen beide, die Pegeldifferenz bleibt, Pan wird gespiegelt.
+mixer.unlink_tip = Kanal {a} und {b} sind gekoppelt. Klicken zum Entkoppeln (die Werte bleiben).
 mixer.name_tip_none = Keine Spur auf diesem Ausgang in den Songs. Doppelklick: benennen
 mixer.name_tip_auto = {name}\nDoppelklick: umbenennen (für alle Songs)
 mixer.name_tip_own = {name}\nDoppelklick: umbenennen; leer = kein Name

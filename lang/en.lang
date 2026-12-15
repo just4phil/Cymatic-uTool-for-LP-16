@@ -416,6 +416,8 @@ mixer.level_edit_tip = Double-click: type the level (e.g. -0.5, -inf)
 mixer.level_tip = Level. Double-click: 0 dB
 mixer.pan_tip = Pan: {pan}. Drag up or down, double-click: center
 mixer.pan_song_tip = Pan: {pan} (of the rehearsal mix; the song's pan is not used)
+mixer.link_tip = Link channels {a} and {b} (stereo pair): pan fully left/right; fader, mute and solo move both, the level difference stays, the pan is mirrored.
+mixer.unlink_tip = Channels {a} and {b} are linked. Click to unlink (the values stay).
 mixer.name_tip_none = No track on this output in the songs. Double-click: name it
 mixer.name_tip_auto = {name}\nDouble-click: rename (for all songs)
 mixer.name_tip_own = {name}\nDouble-click: rename; empty = no name

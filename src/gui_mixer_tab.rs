@@ -47,9 +47,13 @@ const MAX_KNOB: f32 = 56.0;
 const BUTTONS_H: f32 = 23.0;
 /// What the rest of a strip needs besides the fader (texts, spacing,
 /// frame, the scroll bar) with the normal knob, and the lowest fader drawn.
-const OVERHEAD: f32 = 170.0 + HINT_H + 3.0;
+const OVERHEAD: f32 = 170.0 + HINT_H + 3.0 + LINK_H + 3.0;
 /// Height of the line below the track name (the song's offset).
 const HINT_H: f32 = 12.0;
+/// Height of the row at the bottom of a strip with the link symbol, and
+/// the size of the symbol (it sits on the gap between two strips).
+const LINK_H: f32 = 16.0;
+const LINK_W: f32 = 26.0;
 const MIN_FADER_H: f32 = 100.0;
 const MAX_FADER_H: f32 = 900.0;
 
@@ -321,6 +325,7 @@ impl MixerConsole {
         egui::ScrollArea::both().id_source(id).auto_shrink([false, false]).show(ui, |ui| {
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = GAP;
+                let mut rects = [Rect::NOTHING; STRIPS];
                 for k in 0..STRIPS {
                     let s = mixes.active().strips[k];
                     match &mut mode {
@@ -337,7 +342,9 @@ impl MixerConsole {
                                 enabled: true,
                             };
                             let lib = &mut *mixes;
-                            match strip(ui, k, &names[k], shown[k], &dims, &view) {
+                            let (edit, rect) = strip(ui, k, &names[k], shown[k], &dims, &view);
+                            rects[k] = rect;
+                            match edit {
                                 Some(Edit::Solo) => lib.active_mut().set_solo(k, !s.solo),
                                 Some(Edit::Mute) => lib.active_mut().set_mute(k, !s.mute),
                                 Some(Edit::Pan(p)) => lib.active_mut().set_pan(k, p),
@@ -359,13 +366,25 @@ impl MixerConsole {
                                 fill: SONG_FILL,
                                 enabled: used[k],
                             };
-                            match strip(ui, k, &names[k], shown[k], &dims, &view) {
+                            let (edit, rect) = strip(ui, k, &names[k], shown[k], &dims, &view);
+                            rects[k] = rect;
+                            match edit {
                                 Some(Edit::Mute) => strips[k].mute = !own.mute,
                                 // off is the mute of the song, not a level
                                 Some(Edit::Level(db)) => strips[k].level_db = db.max(LEVEL_MIN_DB),
                                 _ => continue,
                             }
                             out.song_changed = true;
+                        }
+                    }
+                }
+                // the links of the rehearsal mix, on the gaps between the strips
+                if matches!(mode, ConsoleMode::Rehearsal { .. }) {
+                    for k in 0..STRIPS - 1 {
+                        let on = mixes.active().linked(k);
+                        if link_button(ui, k, rects[k], rects[k + 1], on) {
+                            mixes.active_mut().set_link(k, !on);
+                            out.changed = true;
                         }
                     }
                 }
@@ -425,14 +444,60 @@ fn song_hint(s: &SongStrip) -> Option<String> {
     }
 }
 
-fn strip_frame(ui: &mut Ui, width: f32, fill: Color32, add: impl FnOnce(&mut Ui)) {
-    egui::Frame::none().fill(fill).rounding(3.0).inner_margin(Margin::same(MARGIN)).show(ui, |ui| {
-        ui.set_width(width - 2.0 * MARGIN);
-        ui.vertical_centered(|ui| {
-            ui.spacing_mut().item_spacing.y = 3.0;
-            add(ui);
-        });
-    });
+/// A strip's frame; returns its rectangle.
+fn strip_frame(ui: &mut Ui, width: f32, fill: Color32, add: impl FnOnce(&mut Ui)) -> Rect {
+    egui::Frame::none()
+        .fill(fill)
+        .rounding(3.0)
+        .inner_margin(Margin::same(MARGIN))
+        .show(ui, |ui| {
+            ui.set_width(width - 2.0 * MARGIN);
+            ui.vertical_centered(|ui| {
+                ui.spacing_mut().item_spacing.y = 3.0;
+                add(ui);
+            });
+        })
+        .response
+        .rect
+}
+
+/// The symbol for a link: two chain links side by side, `size` wide,
+/// centred on `c`. Drawn, since the fonts have no such sign.
+fn paint_chain(p: &egui::Painter, c: egui::Pos2, size: f32, color: Color32) {
+    let (w, h) = (size * 0.58, size * 0.34);
+    let stroke = Stroke::new(1.8_f32, color);
+    for dx in [-0.21_f32, 0.21] {
+        p.rect_stroke(Rect::from_center_size(pos2(c.x + dx * size, c.y), vec2(w, h)), h / 2.0, stroke);
+    }
+}
+
+/// The link symbol between strip k (`left`) and k + 1 (`right`), at the
+/// bottom of the strips, on the gap between them: grey while off, blue
+/// while on. True if clicked.
+fn link_button(ui: &mut Ui, k: usize, left: Rect, right: Rect, on: bool) -> bool {
+    if left == Rect::NOTHING || right == Rect::NOTHING {
+        return false;
+    }
+    let c = pos2((left.right() + right.left()) / 2.0, left.bottom() - MARGIN - LINK_H / 2.0);
+    let rect = Rect::from_center_size(c, vec2(LINK_W, LINK_H));
+    let resp = ui.interact(rect, ui.id().with(("strip_link", k)), Sense::click());
+    let tip = if on {
+        tr!("mixer.unlink_tip", a = k + 1, b = k + 2)
+    } else {
+        tr!("mixer.link_tip", a = k + 1, b = k + 2)
+    };
+    let resp = resp.on_hover_text(tip);
+    let p = ui.painter();
+    if on || resp.hovered() {
+        p.rect_filled(rect, 3.0, Color32::from_rgb(0x1c, 0x1c, 0x1c));
+    }
+    let color = match (on, resp.hovered()) {
+        (true, _) => LINK_ON,
+        (false, true) => TEXT,
+        (false, false) => Color32::from_rgb(0x80, 0x80, 0x80),
+    };
+    paint_chain(p, c, LINK_W - 4.0, color);
+    resp.clicked()
 }
 
 /// A row of fixed `width`, centred in the strip.
@@ -469,13 +534,13 @@ enum Edit {
     Level(f32),
 }
 
-/// One channel strip.
-fn strip(ui: &mut Ui, k: usize, track: &str, shown_db: f32, d: &StripDims, v: &StripView) -> Option<Edit> {
+/// One channel strip; returns the edit and the strip's rectangle.
+fn strip(ui: &mut Ui, k: usize, track: &str, shown_db: f32, d: &StripDims, v: &StripView) -> (Option<Edit>, Rect) {
     let mut edit = None;
     let has_track = !track.is_empty();
     let color = if has_track { TEXT } else { DIM };
     let fader_h = d.fader_h;
-    strip_frame(ui, d.strip_w, v.fill, |ui| {
+    let rect = strip_frame(ui, d.strip_w, v.fill, |ui| {
         let inner = d.strip_w - 2.0 * MARGIN;
         ui.add_enabled_ui(v.enabled, |ui| {
             centered_row(ui, 2.0 * 28.0 + 3.0, |ui| {
@@ -510,8 +575,10 @@ fn strip(ui: &mut Ui, k: usize, track: &str, shown_db: f32, d: &StripDims, v: &S
         let hint = v.hint.as_deref().unwrap_or("");
         ui.add_sized([inner, HINT_H], egui::Label::new(RichText::new(hint).size(10.5).color(ORANGE)).truncate(true))
             .on_hover_text(tr!("mixer.song_value_tip", mix = tr!("mixer.song_mix")));
+        // room for the link symbols, which are drawn on the gaps
+        ui.add_space(LINK_H);
     });
-    edit
+    (edit, rect)
 }
 
 /// The master strip: clip LED, level display, fader, scale and the L/R
@@ -555,6 +622,7 @@ fn master(ui: &mut Ui, shown: [f32; 2], clip: bool, d: &StripDims, lib: &mut Mix
         });
         ui.label(RichText::new("L    R").size(11.0).color(DIM));
         ui.add_sized([inner, d.name_h], egui::Label::new(RichText::new("Master").size(NAME_FONT).color(TEXT)));
+        ui.add_space(HINT_H + LINK_H);
     });
     (changed, reset)
 }
