@@ -1119,12 +1119,14 @@ impl Session {
     }
 
     /// Jump by `delta` seconds from the position the user last saw or chose.
-    pub fn seek_by(&mut self, st: &Status, delta: f64) {
+    /// Returns the target.
+    pub fn seek_by(&mut self, st: &Status, delta: f64) -> f64 {
         let base = match self.last_seek {
             Some((t, when)) if when.elapsed() < SEEK_MEMORY => t,
             _ => st.position_seconds,
         };
         self.seek(base + delta, st.length_seconds);
+        (base + delta).clamp(0.0, st.length_seconds.max(0.0))
     }
 
     /// Play or pause, as the big button does.

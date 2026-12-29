@@ -12,6 +12,47 @@ const MAX_COMING: usize = 12;
 const LAST_BARS: u32 = 2;
 const LAST_SECONDS: u32 = 4;
 
+/// How the lyrics are shown (`lyrics_*` in lp16-tool.toml).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LyricsSettings {
+    /// font height in percent of the height of the picture
+    pub font_percent: u32,
+    /// a line turns white this much early (ms)
+    pub lead_ms: u32,
+    /// a pause is shown from this many seconds without singing on
+    pub pause_s: u32,
+}
+
+impl LyricsSettings {
+    pub const FONT_PERCENT: std::ops::RangeInclusive<u32> = 5..=40;
+    pub const LEAD_MS: std::ops::RangeInclusive<u32> = 0..=2000;
+    pub const PAUSE_S: std::ops::RangeInclusive<u32> = 2..=60;
+
+    /// A line of the config file; an invalid value is ignored.
+    pub fn feed(&mut self, key: &str, value: &str) {
+        let Ok(v) = value.parse::<u32>() else { return };
+        match key {
+            "lyrics_font_percent" if Self::FONT_PERCENT.contains(&v) => self.font_percent = v,
+            "lyrics_lead_ms" if Self::LEAD_MS.contains(&v) => self.lead_ms = v,
+            "lyrics_pause_s" if Self::PAUSE_S.contains(&v) => self.pause_s = v,
+            _ => {}
+        }
+    }
+
+    pub fn to_config_text(&self) -> String {
+        format!(
+            "lyrics_font_percent = \"{}\"\r\nlyrics_lead_ms = \"{}\"\r\nlyrics_pause_s = \"{}\"\r\n",
+            self.font_percent, self.lead_ms, self.pause_s
+        )
+    }
+}
+
+impl Default for LyricsSettings {
+    fn default() -> Self {
+        LyricsSettings { font_percent: 17, lead_ms: 300, pause_s: 6 }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ink {
     /// the line that is being sung
@@ -64,6 +105,8 @@ pub struct Stage {
     pub current: Option<usize>,
     /// the line that just went, while the text slides up
     pub gone: Option<Block>,
+    /// a blank line belongs between that line and the running one
+    pub current_gap: bool,
     /// the bar at the bottom: song and part, the next part
     pub left: String,
     pub right: String,
@@ -191,6 +234,7 @@ pub fn listening(song: &str, lyrics: &Lyrics, pos: f64, lead: f64, tempo: &[Temp
         blocks,
         current,
         gone,
+        current_gap: current.map(|i| lines[i].gap || lines[i].pause).unwrap_or(false),
         left: bar_left(song, current.map(|i| lyrics.part(i)).unwrap_or("")),
         right: lyrics.next_part(next).map(|(name, start)| left(start, pos, tempo).until(name)).unwrap_or_default(),
     }
@@ -212,6 +256,7 @@ pub fn tapping(song: &str, tapper: &Tapper, pos: f64) -> Stage {
         };
         (Block::Text { text: name, ink, cue: t.cue }, t.pause)
     };
+    let gap_above = |i: usize, pause: bool| pause || !doc.lines[i].headings().is_empty() || has_gap(&doc.lines[i].raw);
     let mut blocks = Vec::new();
     if current.is_none() {
         blocks.push(Block::new(tr!("lyrics.first_tap"), Ink::Pause));
@@ -219,7 +264,7 @@ pub fn tapping(song: &str, tapper: &Tapper, pos: f64) -> Stage {
     let first = current.unwrap_or(0);
     for i in first..doc.lines.len().min(first + 1 + MAX_COMING) {
         let (b, pause) = block(i, current == Some(i));
-        if i > first && (pause || !doc.lines[i].headings().is_empty() || has_gap(&doc.lines[i].raw)) {
+        if i > first && gap_above(i, pause) {
             blocks.push(Block::Gap);
         }
         blocks.push(b);
@@ -231,6 +276,7 @@ pub fn tapping(song: &str, tapper: &Tapper, pos: f64) -> Stage {
         blocks,
         current,
         gone: current.and_then(|i| i.checked_sub(1)).map(|i| block(i, false).0),
+        current_gap: current.map(|i| gap_above(i, block(i, true).1)).unwrap_or(false),
         left: bar_left(song, current.map(|i| doc.part(i)).unwrap_or("")),
         right: String::new(),
     }

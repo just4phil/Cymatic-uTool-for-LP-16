@@ -15,6 +15,7 @@ use crate::gui_audio::AudioPanel;
 use crate::gui_backup::BackupPanel;
 use crate::gui_bandpack::BandPack;
 use crate::gui_midi::MidiPanel;
+use crate::gui_lyrics::LyricsPanel;
 use crate::gui_rehearsal::RehearsalPanel;
 use crate::gui_setlist_print::SetlistPrint;
 use crate::gui_tail::{TailCheck, TailCheckKind};
@@ -34,7 +35,7 @@ use lp16_tool::tr;
 use lp16_tool::{
     import_songs, init_folders,
     library_songs, midi_duration, natural_cmp, newest_version, scan_import, ImportItem, ImportStatus, LibrarySong,
-    now_ms, resolve, save_backup, save_config, save_mixes, save_set_pause, save_setlist_logo, MAX_SET_PAUSE,
+    now_ms, resolve, save_backup, save_config, save_lyrics_settings, save_mixes, save_set_pause, save_setlist_logo, MAX_SET_PAUSE,
     unresolve, valid_fat32_name, Config,
     delay_seconds, start_mode_text, PlaylistSong, ProjectTrack, SongProject, StartMode, WavInfo,
 };
@@ -60,7 +61,7 @@ const HOVER: Color32 = Color32::from_rgb(0x4a, 0x4a, 0x4a);
 pub(crate) const LINE: Color32 = Color32::from_rgb(0x4c, 0x4c, 0x4c);
 pub(crate) const TEXT: Color32 = Color32::from_rgb(0xf0, 0xf0, 0xf0);
 pub(crate) const DIM: Color32 = Color32::from_rgb(0x9a, 0x9a, 0x9a);
-const GREEN: Color32 = Color32::from_rgb(0x6c, 0xd8, 0x6c);
+pub(crate) const GREEN: Color32 = Color32::from_rgb(0x6c, 0xd8, 0x6c);
 pub(crate) const RED: Color32 = Color32::from_rgb(0xf0, 0x5a, 0x5a);
 const MARK_FILL: Color32 = Color32::from_rgb(0xfb, 0xd9, 0xc4);
 
@@ -80,6 +81,7 @@ const COL_END: f32 = 262.0;
 enum Tab {
     Home,
     Rehearsal,
+    Lyrics,
     Export,
     Backup,
     Import,
@@ -88,9 +90,10 @@ enum Tab {
     Support,
 }
 
-fn tabs() -> [(Tab, &'static str); 8] { [
+fn tabs() -> [(Tab, &'static str); 9] { [
     (Tab::Home, tr!("tab.home")),
     (Tab::Rehearsal, tr!("tab.rehearsal")),
+    (Tab::Lyrics, tr!("tab.lyrics")),
     (Tab::Export, tr!("tab.export")),
     (Tab::Backup, tr!("tab.backup")),
     (Tab::Import, tr!("tab.import")),
@@ -458,6 +461,9 @@ pub struct Lp16App {
     rehearsal: RehearsalPanel,
     /// decides when changed rehearsal mix values are written to the config
     mix_saver: MixSaver,
+    // the "Lyrics" tab and when its settings are saved
+    lyrics: LyricsPanel,
+    lyrics_saver: MixSaver,
     // the "Export Stereo-MP3" tab and when its settings are saved
     backup: BackupPanel,
     backup_saver: MixSaver,
@@ -1216,6 +1222,8 @@ impl Lp16App {
             pl_update: None,
             rehearsal: RehearsalPanel::default(),
             mix_saver: MixSaver::default(),
+            lyrics: LyricsPanel::default(),
+            lyrics_saver: MixSaver::default(),
             backup: BackupPanel::default(),
             backup_saver: MixSaver::default(),
             bandpack: BandPack::default(),
@@ -1426,6 +1434,7 @@ impl Lp16App {
             .collect();
         self.backup.set_library_songs(all_songs.clone());
         self.rehearsal.session.set_library_songs(all_songs);
+        self.lyrics.set_songs(&audio_lib, self.songs.iter().map(|s| (s.path.clone(), s.name.clone())));
         self.x_songs.retain(|&i| i < self.songs.len());
         self.x_playlists.retain(|&i| i < self.playlists.len());
         self.drives = list_drives();
@@ -1830,6 +1839,7 @@ impl eframe::App for Lp16App {
         if self.tab == Tab::Home && self.shown_tab != Tab::Home {
             self.refresh();
         }
+        self.lyrics_tab_change();
         self.shown_tab = self.tab;
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(BG).inner_margin(Margin::same(10.0)))
@@ -1838,6 +1848,12 @@ impl eframe::App for Lp16App {
                 Tab::Rehearsal => {
                     if self.rehearsal.ui(ui, &mut self.config.mixes) {
                         self.mix_saver.mark();
+                    }
+                }
+                Tab::Lyrics => {
+                    let keys = self.keys_free();
+                    if self.lyrics.ui(ui, &mut self.rehearsal, &mut self.config.lyrics, keys) {
+                        self.lyrics_saver.mark();
                     }
                 }
                 Tab::Export => self.export(ui),
@@ -1864,6 +1880,7 @@ impl eframe::App for Lp16App {
                 *s = load_song(Path::new(&path), &audio_lib);
             }
         }
+        self.lyrics.tick(ctx);
         self.tail_check_tick(ctx);
         // the autoplay checkbox of the Rehearsal tab
         if let Some(on) = self.rehearsal.take_autoplay_change() {
@@ -1903,7 +1920,13 @@ impl eframe::App for Lp16App {
         if let Some(wait) = self.mix_saver.wait(now) {
             ctx.request_repaint_after(wait);
         }
-        // the backup export settings, the same way
+        // how the lyrics are shown and the backup export settings, the same way
+        if self.lyrics_saver.poll(now) {
+            let _ = save_lyrics_settings(&config_path(), &self.config.lyrics);
+        }
+        if let Some(wait) = self.lyrics_saver.wait(now) {
+            ctx.request_repaint_after(wait);
+        }
         if self.backup_saver.poll(now) {
             let _ = save_backup(&config_path(), &self.config.backup);
         }
@@ -1928,11 +1951,34 @@ impl eframe::App for Lp16App {
         // the rehearsal mix is always saved when the program ends
         let _ = save_mixes(&config_path(), &self.config.mixes);
         let _ = save_backup(&config_path(), &self.config.backup);
+        let _ = save_lyrics_settings(&config_path(), &self.config.lyrics);
+        self.lyrics.shutdown(&self.rehearsal.session);
         self.rehearsal.session.shutdown();
     }
 }
 
 impl Lp16App {
+    /// The Lyrics tab plays its song alone; the tabs with a song list get
+    /// theirs back.
+    fn lyrics_tab_change(&mut self) {
+        if self.tab == self.shown_tab {
+            return;
+        }
+        if self.shown_tab == Tab::Lyrics {
+            self.lyrics.leave(&self.rehearsal.session);
+        }
+        match self.tab {
+            Tab::Lyrics => self.lyrics.enter(&mut self.rehearsal.session),
+            Tab::Rehearsal | Tab::Backup => self.rehearsal.session.leave_alone(),
+            _ => {}
+        }
+    }
+
+    /// No dialog or editor lies over the tab.
+    fn keys_free(&self) -> bool {
+        self.dialog.is_none() && self.pl_editor.is_none() && self.song_ed.is_none() && self.pl_update.is_none()
+    }
+
     fn tab_bar(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
@@ -5483,6 +5529,7 @@ pub fn run_gui(config: Config) {
         native_options,
         Box::new(move |cc| {
             cc.egui_ctx.set_visuals(visuals());
+            cc.egui_ctx.set_fonts(crate::gui_lyrics_stage::font_definitions());
             Box::new(Lp16App::new(config))
         }),
     );

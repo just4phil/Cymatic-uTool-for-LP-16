@@ -277,11 +277,19 @@ impl RehearsalPanel {
         (format!("{} / {}", fmt_clock(shown), fmt_clock(st.length_seconds)), self.drag_target.is_some())
     }
 
-    /// The progress bar: click or drag to jump.
-    pub fn progress(&mut self, ui: &mut Ui, st: &Status, width: f32) {
-        if let Some(target) = progress_bar(ui, st, &mut self.drag_target, width) {
+    /// The progress bar: click or drag to jump. Returns the target of a jump.
+    pub fn progress(&mut self, ui: &mut Ui, st: &Status, width: f32) -> Option<f64> {
+        let target = progress_bar(ui, st, &mut self.drag_target, width);
+        if let Some(target) = target {
             self.session.seek(target, st.length_seconds);
         }
+        target
+    }
+
+    /// The Play/Pause button alone; true if it was clicked.
+    pub fn play_button(&self, ui: &mut Ui, playing: bool, style: TransportStyle) -> bool {
+        let icon = if playing { Icon::Pause } else { Icon::Play };
+        icon_button(ui, icon, true, style.wide, style.height).clicked()
     }
 
     /// The transport buttons: previous song, -10 s, Play/Pause, Stop,

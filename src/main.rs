@@ -22,6 +22,10 @@ mod gui_backup;
 #[cfg(feature = "gui")]
 mod gui_bandpack;
 #[cfg(feature = "gui")]
+mod gui_lyrics;
+#[cfg(feature = "gui")]
+mod gui_lyrics_stage;
+#[cfg(feature = "gui")]
 mod gui_midi;
 #[cfg(feature = "gui")]
 mod gui_mixer;

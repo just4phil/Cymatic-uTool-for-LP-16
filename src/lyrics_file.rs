@@ -102,6 +102,12 @@ impl LyricsFile {
         self.known = Some(text.as_bytes().to_vec());
         Ok(Saved::Done)
     }
+
+    /// Write `text` next to the file (`.songtext.mine`), for a program that
+    /// ends while the file is in conflict.
+    pub fn save_aside(&self, text: &str) -> io::Result<()> {
+        write_bytes_atomic(&self.song.with_extension(format!("{}.mine", EXT)), text.as_bytes())
+    }
 }
 
 // ---------------------------------------------------------------------------

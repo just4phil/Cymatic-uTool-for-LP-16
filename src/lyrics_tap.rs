@@ -188,7 +188,15 @@ impl Tapper {
                 l.time = None;
             }
         }
-        self.next = to;
+        // forward: on with the line after the one that has begun there
+        self.next = if to == self.next { to.max(self.after(pos)) } else { to };
+    }
+
+    /// Replace the whole text (one step to take back).
+    pub fn replace(&mut self, doc: Document, pos: i64) {
+        self.change();
+        self.doc = doc;
+        self.next = self.after(pos);
     }
 
     pub fn can_undo(&self) -> bool {
@@ -392,5 +400,16 @@ mod tests {
         t.tap(1000);
         t.tap(990);
         assert_eq!(times(&t), [Some(1000), Some(1000)]);
+    }
+
+    #[test]
+    fn a_jump_forward_goes_on_after_the_line_there() {
+        let mut t = tapper("a\n0:02 | b\n0:06 | c\nd\n");
+        t.toggle_mode(0);
+        t.jump(7000);
+        assert_eq!((t.current(7000), t.revision()), (Some(2), 0));
+        t.jump(6500); // between c and here nothing was tapped
+        t.tap(8000);
+        assert_eq!(times(&t), [None, Some(2000), Some(6000), Some(8000)]);
     }
 }
