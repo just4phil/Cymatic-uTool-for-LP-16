@@ -677,3 +677,25 @@ print.done = Setlist gespeichert:\n{file}
 print.open = Öffnen
 print.bad_logo = {path} ist kein PNG- oder JPEG-Bild.
 print.cannot_open = {file} konnte nicht geöffnet werden (Fehler {err}). Ist Word oder LibreOffice installiert?
+
+# Lyrics
+tab.lyrics = Songtext
+plib.lyrics_not_moved = Der Song wurde gelöscht, aber sein Text ließ sich nicht nach „Deleted Lyrics“ verschieben. Er liegt noch hier:\n{path}\n{err}
+lyrics.err_time = Zeile {n}: Zeit nicht lesbar, erwartet wird z.B. 1:05.250 |
+lyrics.err_order = Zeile {n}: beginnt früher als eine Zeile davor
+lyrics.intro = INTRO
+lyrics.end = ENDE
+lyrics.pause = PAUSE
+lyrics.untapped = Text noch nicht getippt
+lyrics.none = Kein Text vorhanden
+lyrics.first_tap = Leertaste beim ersten Wort
+lyrics.all_tapped = Alle Zeilen getippt - Enter
+lyrics.one_bar_left = noch 1 Takt
+lyrics.bars_left = noch {n} Takte
+lyrics.seconds_left = noch {n} s
+lyrics.pause_one_bar = {name} (1 Takt)
+lyrics.pause_bars = {name} ({n} Takte)
+lyrics.pause_seconds = {name} ({n} s)
+lyrics.in_one_bar = {name} in 1 Takt
+lyrics.in_bars = {name} in {n} Takten
+lyrics.in_seconds = {name} in {n} s

@@ -677,3 +677,25 @@ print.done = Setlist saved:\n{file}
 print.open = Open
 print.bad_logo = {path} is not a PNG or JPEG image.
 print.cannot_open = {file} could not be opened (error {err}). Is Word or LibreOffice installed?
+
+# Lyrics
+tab.lyrics = Lyrics
+plib.lyrics_not_moved = The song was deleted, but its lyrics could not be moved to "Deleted Lyrics". They are still here:\n{path}\n{err}
+lyrics.err_time = Line {n}: the time cannot be read, it should look like 1:05.250 |
+lyrics.err_order = Line {n}: begins earlier than a line above it
+lyrics.intro = INTRO
+lyrics.end = END
+lyrics.pause = PAUSE
+lyrics.untapped = Lyrics not tapped yet
+lyrics.none = No lyrics
+lyrics.first_tap = Press Space at the first word
+lyrics.all_tapped = All lines tapped - Enter
+lyrics.one_bar_left = 1 more bar
+lyrics.bars_left = {n} more bars
+lyrics.seconds_left = {n} more s
+lyrics.pause_one_bar = {name} (1 bar)
+lyrics.pause_bars = {name} ({n} bars)
+lyrics.pause_seconds = {name} ({n} s)
+lyrics.in_one_bar = {name} in 1 bar
+lyrics.in_bars = {name} in {n} bars
+lyrics.in_seconds = {name} in {n} s

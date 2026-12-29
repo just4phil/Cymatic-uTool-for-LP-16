@@ -1,0 +1,400 @@
+//! The lyrics on the screen: which blocks stand below each other in which
+//! colour, the bar at the bottom, the bars left until the next line, and
+//! where long lines wrap. Nothing is drawn here (see `gui_lyrics_stage`).
+
+use crate::lyrics::{has_gap, line_text, Lyrics, ShowLine};
+use crate::lyrics_tap::Tapper;
+use crate::Tempo;
+
+/// More lines than this never fit on the screen.
+const MAX_COMING: usize = 12;
+/// The countdown turns orange at this many bars (or seconds).
+const LAST_BARS: u32 = 2;
+const LAST_SECONDS: u32 = 4;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ink {
+    /// the line that is being sung
+    Now,
+    /// lines to come
+    Coming,
+    /// cues, the last bars of a countdown
+    Cue,
+    /// a pause that is running
+    Pause,
+    /// a pause to come
+    ComingPause,
+}
+
+impl Ink {
+    pub fn rgb(self) -> [u8; 3] {
+        match self {
+            Ink::Now => [255, 255, 255],
+            Ink::Coming => [150, 150, 150],
+            Ink::Cue => [255, 170, 0],
+            Ink::Pause => [90, 170, 255],
+            Ink::ComingPause => [60, 115, 170],
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Block {
+    /// a blank line
+    Gap,
+    /// text, and behind it a cue in its own colour
+    Text { text: String, ink: Ink, cue: String },
+}
+
+impl Block {
+    fn new(text: impl Into<String>, ink: Ink) -> Block {
+        Block::Text { text: text.into(), ink, cue: String::new() }
+    }
+
+    fn line(l: &ShowLine, ink: Ink) -> Block {
+        Block::Text { text: l.text.clone(), ink, cue: l.cue.clone() }
+    }
+}
+
+/// One picture.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Stage {
+    pub blocks: Vec<Block>,
+    /// index of the running line (to slide when it moves on by one)
+    pub current: Option<usize>,
+    /// the line that just went, while the text slides up
+    pub gone: Option<Block>,
+    /// the bar at the bottom: song and part, the next part
+    pub left: String,
+    pub right: String,
+}
+
+// ---------------------------------------------------------------------------
+// bars
+// ---------------------------------------------------------------------------
+
+/// The time left until a line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Left {
+    Bars(u32),
+    Seconds(u32),
+}
+
+/// The bars (rounded up) from `pos` to `target` (ms); without a tempo (no
+/// MIDI file) the seconds. Changes of the tempo in between count.
+pub fn left(target: f64, pos: f64, tempo: &[Tempo]) -> Left {
+    // 1 ms less: exactly on the bar line it is one bar less
+    let target = target - 1.0;
+    if tempo.is_empty() {
+        return Left::Seconds(((target - pos) / 1000.0).ceil().max(0.0) as u32);
+    }
+    let mut bars = 0.0;
+    for (i, t) in tempo.iter().enumerate() {
+        let from = if i == 0 { f64::MIN } else { t.time * 1000.0 }.max(pos);
+        let to = tempo.get(i + 1).map(|n| n.time * 1000.0).unwrap_or(f64::MAX).min(target);
+        if to > from {
+            bars += (to - from) / (t.bar_seconds() * 1000.0);
+        }
+    }
+    // the sum over several tempos is not exact
+    Left::Bars((bars - 1e-6).ceil().max(0.0) as u32)
+}
+
+impl Left {
+    fn soon(self) -> bool {
+        match self {
+            Left::Bars(n) => n <= LAST_BARS,
+            Left::Seconds(n) => n <= LAST_SECONDS,
+        }
+    }
+
+    /// "4 more bars"
+    fn countdown(self) -> String {
+        match self {
+            Left::Bars(1) => tr!("lyrics.one_bar_left").to_string(),
+            Left::Bars(n) => tr!("lyrics.bars_left", n = n),
+            Left::Seconds(n) => tr!("lyrics.seconds_left", n = n),
+        }
+    }
+
+    /// "SOLO (16 bars)"
+    fn after_name(self, name: &str) -> String {
+        match self {
+            Left::Bars(1) => tr!("lyrics.pause_one_bar", name = name),
+            Left::Bars(n) => tr!("lyrics.pause_bars", name = name, n = n),
+            Left::Seconds(n) => tr!("lyrics.pause_seconds", name = name, n = n),
+        }
+    }
+
+    /// "Chorus 1 in 4 bars"
+    fn until(self, name: &str) -> String {
+        match self {
+            Left::Bars(1) => tr!("lyrics.in_one_bar", name = name),
+            Left::Bars(n) => tr!("lyrics.in_bars", name = name, n = n),
+            Left::Seconds(n) => tr!("lyrics.in_seconds", name = name, n = n),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// the pictures
+// ---------------------------------------------------------------------------
+
+fn bar_left(song: &str, part: &str) -> String {
+    if part.is_empty() { song.to_string() } else { format!("{} - {}", song, part) }
+}
+
+/// The song has no lyrics, or none that can be shown.
+pub fn notice(song: &str, text: &str) -> Stage {
+    Stage {
+        blocks: vec![Block::new(song, Ink::Now), Block::new(text, Ink::Coming)],
+        left: song.to_string(),
+        ..Default::default()
+    }
+}
+
+/// The picture at `pos` (ms). `lyrics`: with pauses; a line turns white
+/// `lead` ms early.
+pub fn listening(song: &str, lyrics: &Lyrics, pos: f64, lead: f64, tempo: &[Tempo]) -> Stage {
+    if lyrics.lines.is_empty() {
+        return notice(song, tr!("lyrics.untapped"));
+    }
+    let lines = &lyrics.lines;
+    let (current, next) = lyrics.at(pos, lead);
+    let mut blocks = Vec::new();
+    if let Some(l) = current.map(|i| &lines[i]) {
+        if !l.pause {
+            blocks.push(Block::line(l, Ink::Now));
+        } else {
+            blocks.push(Block::new(&l.text, Ink::Pause));
+            if let Some(n) = lines.get(next) {
+                let left = left(n.start, pos, tempo);
+                blocks.push(Block::new(left.countdown(), if left.soon() { Ink::Cue } else { Ink::Pause }));
+            }
+        }
+    }
+    for (i, l) in lines.iter().enumerate().skip(next).take(MAX_COMING) {
+        if !blocks.is_empty() && (l.gap || l.pause) {
+            blocks.push(Block::Gap);
+        }
+        blocks.push(match (l.pause, lines.get(i + 1)) {
+            (false, _) => Block::line(l, Ink::Coming),
+            (true, Some(n)) => Block::new(left(n.start, l.start, tempo).after_name(&l.text), Ink::ComingPause),
+            (true, None) => Block::new(&l.text, Ink::ComingPause),
+        });
+    }
+    let gone = current.and_then(|i| i.checked_sub(1)).map(|i| {
+        let l = &lines[i];
+        Block::line(l, if l.pause { Ink::ComingPause } else { Ink::Coming })
+    });
+    Stage {
+        blocks,
+        current,
+        gone,
+        left: bar_left(song, current.map(|i| lyrics.part(i)).unwrap_or("")),
+        right: lyrics.next_part(next).map(|(name, start)| left(start, pos, tempo).until(name)).unwrap_or_default(),
+    }
+}
+
+/// The picture while tapping: white is the line tapped last, without lead
+/// and without automatic pauses.
+pub fn tapping(song: &str, tapper: &Tapper, pos: f64) -> Stage {
+    let doc = tapper.doc();
+    let current = tapper.current(pos as i64);
+    let block = |i: usize, now: bool| {
+        let t = line_text(&doc.lines[i].raw);
+        let name = if t.pause && t.text.is_empty() { tr!("lyrics.pause").to_string() } else { t.text };
+        let ink = match (t.pause, now) {
+            (false, true) => Ink::Now,
+            (false, false) => Ink::Coming,
+            (true, true) => Ink::Pause,
+            (true, false) => Ink::ComingPause,
+        };
+        (Block::Text { text: name, ink, cue: t.cue }, t.pause)
+    };
+    let mut blocks = Vec::new();
+    if current.is_none() {
+        blocks.push(Block::new(tr!("lyrics.first_tap"), Ink::Pause));
+    }
+    let first = current.unwrap_or(0);
+    for i in first..doc.lines.len().min(first + 1 + MAX_COMING) {
+        let (b, pause) = block(i, current == Some(i));
+        if i > first && (pause || !doc.lines[i].headings().is_empty() || has_gap(&doc.lines[i].raw)) {
+            blocks.push(Block::Gap);
+        }
+        blocks.push(b);
+    }
+    if tapper.done() {
+        blocks.push(Block::new(tr!("lyrics.all_tapped"), Ink::Pause));
+    }
+    Stage {
+        blocks,
+        current,
+        gone: current.and_then(|i| i.checked_sub(1)).map(|i| block(i, false).0),
+        left: bar_left(song, current.map(|i| doc.part(i)).unwrap_or("")),
+        right: String::new(),
+    }
+}
+
+/// Spread the words of a text and the cue behind it over rows not wider
+/// than `width`. Returns per row the text and the cue on it. A word that
+/// is too long stands alone.
+pub fn wrap(text: &str, cue: &str, width: f32, measure: impl Fn(&str) -> f32) -> Vec<(String, String)> {
+    fn join(a: &str, b: &str) -> String {
+        if a.is_empty() || b.is_empty() { format!("{}{}", a, b) } else { format!("{} {}", a, b) }
+    }
+    let mut rows = Vec::new();
+    let mut row = (String::new(), String::new());
+    let words = text.split_whitespace().map(|w| (w, false)).chain(cue.split_whitespace().map(|w| (w, true)));
+    for (word, is_cue) in words {
+        let mut longer = row.clone();
+        let side = if is_cue { &mut longer.1 } else { &mut longer.0 };
+        *side = join(side, word);
+        let empty = row.0.is_empty() && row.1.is_empty();
+        if !empty && measure(&join(&longer.0, &longer.1)) > width {
+            rows.push(std::mem::take(&mut row));
+            let side = if is_cue { &mut row.1 } else { &mut row.0 };
+            side.push_str(word);
+        } else {
+            row = longer;
+        }
+    }
+    rows.push(row);
+    rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lyrics::tests::doc;
+
+    fn tempo(list: &[(f64, f64)]) -> Vec<Tempo> {
+        list.iter().map(|(time, bpm)| Tempo { time: *time, bpm: *bpm, beats: 4, beat_type: 4 }).collect()
+    }
+
+    /// 120 BPM: a bar lasts 2 s.
+    fn t120() -> Vec<Tempo> {
+        tempo(&[(0.0, 120.0)])
+    }
+
+    fn shown(s: &Stage) -> Vec<(&str, Ink)> {
+        s.blocks
+            .iter()
+            .map(|b| match b {
+                Block::Gap => ("", Ink::Coming),
+                Block::Text { text, ink, .. } => (text.as_str(), *ink),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn counting_down_the_bars() {
+        let at = |p: f64| left(10_000.0, p, &t120());
+        assert_eq!([5990.0, 6000.0, 8000.0, 9990.0, 10_000.0, 12_000.0].map(at), [3, 2, 1, 1, 0, 0].map(Left::Bars));
+        // 4 s at 120 BPM and 4 s at 60 BPM
+        let two = tempo(&[(0.0, 120.0), (6.0, 60.0)]);
+        assert_eq!(left(10_000.0, 2000.0, &two), Left::Bars(3));
+        assert_eq!(left(10_000.0, 6000.0, &two), Left::Bars(1));
+        // 3/4 and 6/8
+        let mut t = t120();
+        (t[0].beats, t[0].beat_type) = (3, 4);
+        assert_eq!(left(6000.0, 0.0, &t), Left::Bars(4));
+        (t[0].beats, t[0].beat_type) = (6, 8);
+        assert_eq!(left(6000.0, 0.0, &t), Left::Bars(4));
+        // no MIDI file
+        assert_eq!(left(10_000.0, 2500.0, &[]), Left::Seconds(8));
+        assert_eq!(left(10_000.0, 10_000.0, &[]), Left::Seconds(0));
+    }
+
+    const SONG: &str = "== Verse ==\n0:02 | a {STOP}\n0:06 | b\n== Solo ==\n== Chorus ==\n0:20 | c\n0:22 | > d\n";
+
+    fn lyrics() -> Lyrics {
+        Lyrics::new(&doc(SONG), 28_000.0).with_pauses(28_000.0, 6000.0)
+    }
+
+    #[test]
+    fn a_line_is_sung() {
+        let s = listening("Lied", &lyrics(), 1800.0, 300.0, &t120());
+        // per character 4, 2 and (after the long gap) no seconds: the upper
+        // one of the two middle values, 4 s, times 1.2
+        let solo = tr!("lyrics.pause_bars", name = "SOLO", n = 5);
+        assert_eq!(
+            shown(&s),
+            [
+                ("a", Ink::Now),
+                ("b", Ink::Coming),
+                ("", Ink::Coming),
+                (solo.as_str(), Ink::ComingPause),
+                ("", Ink::Coming),
+                ("c", Ink::Coming),
+                ("", Ink::Coming),
+                ("d", Ink::Coming),
+                ("", Ink::Coming),
+                (tr!("lyrics.end"), Ink::ComingPause),
+            ]
+        );
+        assert!(matches!(&s.blocks[0], Block::Text { cue, .. } if cue == "STOP"));
+        assert_eq!((s.current, s.left.as_str()), (Some(1), "Lied - Verse"));
+        assert_eq!(s.right, tr!("lyrics.in_bars", name = "SOLO", n = 5));
+        assert_eq!(s.gone, Some(Block::new(tr!("lyrics.intro"), Ink::ComingPause)));
+    }
+
+    #[test]
+    fn a_pause_runs() {
+        let s = listening("Lied", &lyrics(), 14_000.0, 300.0, &t120());
+        assert_eq!(shown(&s)[0], ("SOLO", Ink::Pause));
+        assert_eq!(shown(&s)[1], (tr!("lyrics.bars_left", n = 3).as_str(), Ink::Pause));
+        assert_eq!(shown(&s)[2..4], [("", Ink::Coming), ("c", Ink::Coming)]);
+        let s = listening("Lied", &lyrics(), 18_500.0, 300.0, &t120());
+        assert_eq!(shown(&s)[1], (tr!("lyrics.one_bar_left"), Ink::Cue));
+        let s = listening("Lied", &lyrics(), 12_500.0, 300.0, &[]);
+        assert_eq!(shown(&s)[1], (tr!("lyrics.seconds_left", n = 8).as_str(), Ink::Pause));
+    }
+
+    #[test]
+    fn nothing_tapped_yet() {
+        let l = Lyrics::new(&doc("a\nb\n"), 9000.0).with_pauses(9000.0, 6000.0);
+        let s = listening("Lied", &l, 0.0, 300.0, &[]);
+        assert_eq!(shown(&s), [("Lied", Ink::Now), (tr!("lyrics.untapped"), Ink::Coming)]);
+        assert_eq!(s.current, None);
+    }
+
+    #[test]
+    fn the_picture_while_tapping() {
+        let mut t = Tapper::new(doc("== Verse ==\na\nb {x}\n== Chorus ==\nc\n{}\n"));
+        t.toggle_mode(0);
+        let s = tapping("Lied", &t, 0.0);
+        assert_eq!(
+            shown(&s),
+            [
+                (tr!("lyrics.first_tap"), Ink::Pause),
+                ("a", Ink::Coming),
+                ("b", Ink::Coming),
+                ("", Ink::Coming),
+                ("c", Ink::Coming),
+                ("", Ink::Coming),
+                (tr!("lyrics.pause"), Ink::ComingPause),
+            ]
+        );
+        for p in [100, 200, 300] {
+            t.tap(p);
+        }
+        let s = tapping("Lied", &t, 300.0);
+        assert_eq!((shown(&s)[0], s.left.as_str(), s.current), (("c", Ink::Now), "Lied - Chorus", Some(2)));
+        t.tap(400);
+        assert_eq!(
+            shown(&tapping("Lied", &t, 400.0)),
+            [(tr!("lyrics.pause"), Ink::Pause), (tr!("lyrics.all_tapped"), Ink::Pause)]
+        );
+    }
+
+    #[test]
+    fn long_lines_wrap_at_words() {
+        let rows = |text: &str, cue: &str| wrap(text, cue, 10.0, |t| t.chars().count() as f32);
+        let r = |a: &str, b: &str| (a.to_string(), b.to_string());
+        assert_eq!(rows("eins zwei drei", "STOP"), [r("eins zwei", ""), r("drei", "STOP")]);
+        assert_eq!(rows("eins zwei", "STOP"), [r("eins zwei", ""), r("", "STOP")]);
+        assert_eq!(rows("Donaudampfschiff ab", ""), [r("Donaudampfschiff", ""), r("ab", "")]);
+        assert_eq!(rows("", ""), [r("", "")]);
+    }
+}

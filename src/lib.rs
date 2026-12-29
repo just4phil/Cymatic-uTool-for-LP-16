@@ -23,6 +23,10 @@ pub mod bandpack;
 pub mod project_lib;
 pub mod setlist;
 pub mod song_info;
+pub mod lyrics;
+pub mod lyrics_file;
+pub mod lyrics_tap;
+pub mod lyrics_view;
 pub mod setlist_doc;
 #[cfg(feature = "player")]
 pub mod audio_out;
@@ -1291,6 +1295,28 @@ pub struct MidiEvents {
     pub duration: f64,
     /// MIDI channels (0-based) that have a Note On with velocity > 0.
     pub note_on_channels: [bool; 16],
+    /// Tempo and time signature: one entry from the start on and one per
+    /// change. Empty for files in SMPTE time (they have no beats).
+    pub tempo: Vec<Tempo>,
+}
+
+/// Tempo and time signature from a point of a song on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Tempo {
+    /// seconds from the start of the file
+    pub time: f64,
+    /// quarter notes per minute
+    pub bpm: f64,
+    /// the time signature, `beats` / `beat_type`; 4/4 if the file has none
+    pub beats: u8,
+    pub beat_type: u32,
+}
+
+impl Tempo {
+    /// Length of a bar in seconds.
+    pub fn bar_seconds(&self) -> f64 {
+        self.beats as f64 * 4.0 / self.beat_type as f64 * 60.0 / self.bpm
+    }
 }
 
 fn smf_varlen(b: &[u8], p: &mut usize) -> Option<u64> {
@@ -1324,6 +1350,7 @@ pub fn parse_midi_events(b: &[u8]) -> Option<MidiEvents> {
     let ntrks = u16::from_be_bytes([b[10], b[11]]) as usize;
     let division = u16::from_be_bytes([b[12], b[13]]);
     let mut tempos: Vec<(u64, u32)> = Vec::new();
+    let mut signatures: Vec<(u64, u8, u32)> = Vec::new();
     let mut raw: Vec<(u64, Vec<u8>)> = Vec::new();
     let mut note_on_channels = [false; 16];
     let mut end_tick = 0u64;
@@ -1353,6 +1380,13 @@ pub fn parse_midi_events(b: &[u8]) -> Option<MidiEvents> {
                     if kind == 0x51 && l == 3 {
                         let t = b.get(p..p + 3)?;
                         tempos.push((tick, u32::from_be_bytes([0, t[0], t[1], t[2]])));
+                    }
+                    if kind == 0x58 && l >= 2 {
+                        let t = b.get(p..p + 2)?;
+                        // the second byte is a power of two
+                        if t[0] > 0 && t[1] < 8 {
+                            signatures.push((tick, t[0], 1 << t[1]));
+                        }
                     }
                     p += l;
                     if kind == 0x2f {
@@ -1399,6 +1433,26 @@ pub fn parse_midi_events(b: &[u8]) -> Option<MidiEvents> {
         pos += 8 + len;
     }
 
+    tempos.sort_by_key(|t| t.0);
+    signatures.sort_by_key(|t| t.0);
+    // the ticks where a tempo or a time signature begins; like the tempos
+    // below, changes from the end tick on do not count
+    let mut marks: Vec<u64> = tempos.iter().map(|t| t.0).chain(signatures.iter().map(|t| t.0)).collect();
+    marks.retain(|t| *t < end_tick);
+    marks.push(0);
+    marks.sort_unstable();
+    marks.dedup();
+    // (tick, microseconds per quarter note, time signature)
+    let marks: Vec<(u64, u32, u8, u32)> = marks
+        .into_iter()
+        .map(|m| {
+            let us = tempos[..tempos.partition_point(|t| t.0 <= m)].last().map(|t| t.1).unwrap_or(500_000);
+            let (beats, beat_type) =
+                signatures[..signatures.partition_point(|t| t.0 <= m)].last().map(|t| (t.1, t.2)).unwrap_or((4, 4));
+            (m, us.max(1), beats, beat_type)
+        })
+        .collect();
+
     // tick -> seconds
     let to_secs: Box<dyn Fn(u64) -> f64> = if division & 0x8000 != 0 {
         // SMPTE time: frames per second * ticks per frame
@@ -1410,7 +1464,6 @@ pub fn parse_midi_events(b: &[u8]) -> Option<MidiEvents> {
         // start; tempos from the end tick on are ignored. Each entry is
         // (tick, seconds at that tick, tempo from there).
         let ppq = division.max(1) as f64;
-        tempos.sort_by_key(|t| t.0);
         let mut map: Vec<(u64, f64, u32)> = vec![(0, 0.0, 500_000)];
         let (mut sec, mut last_tick, mut tempo) = (0.0f64, 0u64, 500_000u32);
         for (t, us) in tempos {
@@ -1429,7 +1482,15 @@ pub fn parse_midi_events(b: &[u8]) -> Option<MidiEvents> {
     };
     raw.sort_by_key(|e| e.0); // stable: track order, then file order
     let events = raw.into_iter().map(|(t, bytes)| MidiEvent { time: to_secs(t), bytes }).collect();
-    Some(MidiEvents { events, duration: to_secs(end_tick), note_on_channels })
+    let tempo = if division & 0x8000 != 0 {
+        Vec::new()
+    } else {
+        marks
+            .into_iter()
+            .map(|(m, us, beats, beat_type)| Tempo { time: to_secs(m), bpm: 60e6 / us as f64, beats, beat_type })
+            .collect()
+    };
+    Some(MidiEvents { events, duration: to_secs(end_tick), note_on_channels, tempo })
 }
 
 /// Length of a Standard MIDI File in seconds: the last event of all tracks,
@@ -2112,6 +2173,8 @@ pub fn import_songs(items: &[&ImportItem], songs_dir: &Path, audio_lib: &str) ->
         // a new version of a song keeps its print title; the song itself is
         // imported even if that fails
         let _ = song_info::inherit(&dest, Path::new(&item.dir), audio_lib);
+        // and the lyrics of the newest older one
+        let _ = lyrics_file::inherit(&dest, Path::new(&item.dir), audio_lib);
         written.push(dest.to_string_lossy().into_owned());
     }
     Ok(written)
@@ -3900,5 +3963,25 @@ mod tests {
         c.apply_library();
         assert_eq!(c.project_lib, "D:\\CymaticProjectLib");
         assert_eq!(c.audio_lib, "D:\\AudioLibrary");
+    }
+
+    #[test]
+    fn midi_reader_gives_tempo_and_time_signature() {
+        // 120 BPM in 3/4, from beat 3 on 60 BPM, from beat 5 on in 6/8
+        let conductor = trk(&[
+            (0, &[0xff, 0x58, 0x04, 3, 2, 24, 8]),
+            (1440, &[0xff, 0x51, 0x03, 0x0f, 0x42, 0x40]),
+            (960, &[0xff, 0x58, 0x04, 6, 3, 24, 8]),
+            (0, EOT),
+        ]);
+        let notes = trk(&[(0, &[0x90, 60, 64]), (4800, &[0x80, 60, 0]), (0, EOT)]);
+        let m = parse_midi_events(&smf(1, 480, &[conductor, notes])).unwrap();
+        let t = |time: f64, bpm: f64, beats: u8, beat_type: u32| Tempo { time, bpm, beats, beat_type };
+        assert_eq!(m.tempo, [t(0.0, 120.0, 3, 4), t(1.5, 60.0, 3, 4), t(3.5, 60.0, 6, 8)]);
+        assert_eq!(m.tempo.iter().map(Tempo::bar_seconds).collect::<Vec<_>>(), [1.5, 3.0, 3.0]);
+        // nothing in the file: 120 BPM, 4/4; SMPTE time has no bars
+        let plain = trk(&[(0, &[0x90, 60, 64]), (480, &[0x80, 60, 0]), (0, EOT)]);
+        assert_eq!(parse_midi_events(&smf(0, 480, &[plain.clone()])).unwrap().tempo, [t(0.0, 120.0, 4, 4)]);
+        assert!(parse_midi_events(&smf(0, 0xe728, &[plain])).unwrap().tempo.is_empty());
     }
 }

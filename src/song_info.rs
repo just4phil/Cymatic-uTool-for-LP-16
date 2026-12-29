@@ -114,6 +114,40 @@ fn version_dirs(prj: &SongProject) -> Option<(PathBuf, String)> {
     Some((date_dir.parent()?.to_path_buf(), date))
 }
 
+/// The newest other version of the new song `song` (its audio files in
+/// `date_dir`, a date folder of a song folder): the .songprj of the same
+/// song folder with the newest date that `wanted` accepts; it gets the date
+/// folder and the path.
+pub(crate) fn newest_version(
+    song: &Path,
+    date_dir: &Path,
+    audio_lib: &str,
+    ext: &str,
+    wanted: impl Fn(&str, &Path) -> bool,
+) -> Option<PathBuf> {
+    let (song_dir, own_date) = (date_dir.parent()?, date_dir.file_name()?);
+    let song_key = crate::path_key::path_key(&song_dir.to_string_lossy());
+    let own_date = own_date.to_string_lossy().to_lowercase();
+    let mut best: Option<(String, PathBuf)> = None;
+    for e in fs::read_dir(song.parent()?).ok()?.flatten() {
+        let file = e.path();
+        if !file.extension().map(|x| x.eq_ignore_ascii_case(ext)).unwrap_or(false) {
+            continue;
+        }
+        let prj_path = file.with_extension("songprj");
+        let Ok(prj) = SongProject::load(&prj_path.to_string_lossy(), audio_lib) else { continue };
+        let Some((dir, date)) = version_dirs(&prj) else { continue };
+        if crate::path_key::path_key(&dir.to_string_lossy()) != song_key || date.to_lowercase() == own_date {
+            continue;
+        }
+        let newer = best.as_ref().map(|(d, _)| natural_cmp(&date, d).is_gt()).unwrap_or(true);
+        if newer && wanted(&date, &prj_path) {
+            best = Some((date, prj_path));
+        }
+    }
+    best.map(|(_, p)| p)
+}
+
 /// Give the new song `song` (its audio files in `date_dir`, a date folder
 /// of a song folder) the facts of the newest other version of that song
 /// folder that has some. A song that has facts already keeps them.
@@ -122,34 +156,8 @@ pub fn inherit(song: &Path, date_dir: &Path, audio_lib: &str) -> std::io::Result
     if !load(song).is_empty() {
         return Ok(false);
     }
-    let (Some(song_dir), Some(own_date)) = (date_dir.parent(), date_dir.file_name()) else { return Ok(false) };
-    let song_key = crate::path_key::path_key(&song_dir.to_string_lossy());
-    let own_date = own_date.to_string_lossy().to_lowercase();
-    let Some(songs_dir) = song.parent() else { return Ok(false) };
-    let mut best: Option<(String, SongInfo)> = None;
-    let Ok(rd) = fs::read_dir(songs_dir) else { return Ok(false) };
-    for e in rd.flatten() {
-        let info_path = e.path();
-        if !info_path.extension().map(|x| x.eq_ignore_ascii_case(EXT)).unwrap_or(false) {
-            continue;
-        }
-        let prj_path = info_path.with_extension("songprj");
-        let info = load(&prj_path);
-        if info.is_empty() {
-            continue;
-        }
-        let Ok(prj) = SongProject::load(&prj_path.to_string_lossy(), audio_lib) else { continue };
-        let Some((dir, date)) = version_dirs(&prj) else { continue };
-        if crate::path_key::path_key(&dir.to_string_lossy()) != song_key || date.to_lowercase() == own_date {
-            continue;
-        }
-        let newer = best.as_ref().map(|(d, _)| natural_cmp(&date, d).is_gt()).unwrap_or(true);
-        if newer {
-            best = Some((date, info));
-        }
-    }
-    match best {
-        Some((_, info)) => save(song, &info).map(|_| true),
+    match newest_version(song, date_dir, audio_lib, EXT, |_, p| !load(p).is_empty()) {
+        Some(from) => save(song, &load(&from)).map(|_| true),
         None => Ok(false),
     }
 }

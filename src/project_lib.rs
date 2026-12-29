@@ -12,12 +12,14 @@
 //! - names are valid FAT32 names and never overwrite another song/playlist
 //! - the concert markers of a playlist (`<name>.setlist`, see
 //!   [`crate::setlist`]) follow it when it is renamed, copied or deleted
+//! - the lyrics of a song (`<name>.songtext`, see [`crate::lyrics_file`])
+//!   follow it, too; those of a deleted song are kept in a sub folder
 //! - a song file has two writers, the song editor and the Song Mix of the
 //!   Rehearsal tab; each one only changes its own part of the file
 //!   ([`ProjectLibrary::save_song`], [`save_song_mix`])
 
 use crate::setlist::SetMarkers;
-use crate::song_info;
+use crate::{lyrics_file, song_info};
 use crate::{
     generate_playlistprj, generate_songprj, now_ms, parse_playlist, valid_fat32_name,
     write_bytes_atomic, PlaylistSong, ProjectTrack, SongProject,
@@ -181,6 +183,7 @@ impl ProjectLibrary {
         if key(song) != key(&new_path) {
             fs::remove_file(song).map_err(|e| format!("{}: {}", song.display(), e))?;
             remove_if_there(&song_info::path_of(song))?;
+            lyrics_file::finish_rename(song, &new_path).map_err(|e| format!("{}: {}", lyrics_file::path_of(song).display(), e))?;
         }
         Ok(new_path)
     }
@@ -193,7 +196,9 @@ impl ProjectLibrary {
             return Err(tr!("plib.in_use", list = used.join(", ")));
         }
         fs::remove_file(song).map_err(|e| tr!("plib.cannot_delete", path = song.display(), err = e))?;
-        remove_if_there(&song_info::path_of(song))
+        remove_if_there(&song_info::path_of(song))?;
+        // the times are hours of work: the lyrics are put aside, not deleted
+        lyrics_file::put_aside(song).map_err(|e| tr!("plib.lyrics_not_moved", path = lyrics_file::path_of(song).display(), err = e))
     }
 
     /// Store the print title (and later other facts) of `song`.
@@ -202,8 +207,10 @@ impl ProjectLibrary {
         song_info::save(song, info).map_err(|e| tr!("plib.cannot_write", path = path.display(), err = e))
     }
 
-    /// The .songinfo of `from` for the new song file `to` (rename, copy).
+    /// The .songinfo and the lyrics of `from` for the new song file `to`
+    /// (rename, copy).
     fn copy_info(&self, from: &Path, to: &Path) -> Result<(), String> {
+        lyrics_file::copy(from, to).map_err(|e| tr!("plib.cannot_write", path = lyrics_file::path_of(to).display(), err = e))?;
         let info = song_info::load(from);
         if info.is_empty() {
             return Ok(());
@@ -620,6 +627,64 @@ mod tests {
         // an empty title removes the file
         lib.save_song_info(&new, &song_info::SongInfo::default()).unwrap();
         assert!(!song_info::path_of(&new).exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn lyrics_follow_the_song() {
+        let (root, lib) = setup("plib-lyrics");
+        let intro = lib.song_path("Intro");
+        let text = |song: &Path| fs::read_to_string(lyrics_file::path_of(song)).ok();
+        fs::write(lyrics_file::path_of(&intro), "0:01.000 | la\n").unwrap();
+        fs::write(lyrics_file::backup_of(&intro), "la\n").unwrap();
+        // left over from a song that is gone: put aside, not overwritten
+        fs::write(lyrics_file::path_of(&lib.song_path("Intro2")), "old\n").unwrap();
+        let copy = lib.copy_song(&intro, "Intro2").unwrap();
+        assert_eq!((text(&copy), text(&intro)), (Some("0:01.000 | la\n".into()), Some("0:01.000 | la\n".into())));
+        let aside = lib.songs_dir().join(lyrics_file::DELETED_DIR);
+        assert_eq!(fs::read_to_string(aside.join("Intro2.songtext")).unwrap(), "old\n");
+
+        let renamed = lib.rename_song(&intro, "Opener").unwrap();
+        assert_eq!((text(&renamed), text(&intro)), (Some("0:01.000 | la\n".into()), None));
+        assert!(!lyrics_file::backup_of(&intro).exists() && lyrics_file::backup_of(&renamed).exists());
+        // only the case changes
+        let renamed = lib.rename_song(&renamed, "OPENER").unwrap();
+        assert!(text(&renamed).is_some() && lyrics_file::backup_of(&renamed).exists());
+
+        lib.delete_song(&copy).unwrap();
+        assert_eq!(text(&copy), None);
+        assert_eq!(fs::read_to_string(aside.join("Intro2 (2).songtext")).unwrap(), "0:01.000 | la\n");
+        // a new song of that name starts without lyrics; the sub folder is
+        // no song
+        let songs = lib.song_files().len();
+        assert_eq!(text(&lib.create_song("Intro2", 48000, 24).unwrap()), None);
+        assert_eq!(lib.song_files().len(), songs + 1);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_new_version_takes_the_lyrics_of_the_newest_older_one() {
+        let (root, lib) = setup("plib-lyrics-version");
+        let xml = fs::read_to_string(lib.song_path("Intro")).unwrap();
+        let version = |v: &str| {
+            let path = lib.song_path(&format!("S_{}", v));
+            fs::write(&path, xml.replace("\\v1\\", &format!("\\{}\\", v))).unwrap();
+            (path, Path::new(lib.audio_lib()).join("Song").join(v))
+        };
+        for v in ["v2", "v3", "v9"] {
+            fs::write(lyrics_file::path_of(&version(v).0), format!("0:01.000 | {}\n", v)).unwrap();
+        }
+        let (new, dir) = version("v4");
+        assert!(lyrics_file::inherit(&new, &dir, lib.audio_lib()).unwrap());
+        let text = fs::read_to_string(lyrics_file::path_of(&new)).unwrap();
+        assert!(text.ends_with("0:01.000 | v3\n"), "{}", text);
+        assert_eq!(lyrics_file::check_times(&text), Some("S_v3"));
+        assert_eq!(lyrics_file::times_checked(&text), "0:01.000 | v3\n");
+        // own lyrics stay
+        assert!(!lyrics_file::inherit(&new, &dir, lib.audio_lib()).unwrap());
+        // nothing older
+        let (first, dir) = version("v0");
+        assert!(!lyrics_file::inherit(&first, &dir, lib.audio_lib()).unwrap());
         let _ = fs::remove_dir_all(&root);
     }
 }
