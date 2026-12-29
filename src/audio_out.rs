@@ -469,6 +469,10 @@ pub struct Callback {
     right: usize,
     /// the queue to the MIDI thread; None without MIDI
     midi: Option<MidiSink>,
+    /// time from the callback until its block is played
+    latency: Duration,
+    /// start of the last callback, and when the end of its block is heard
+    last_block: Option<(Instant, Instant)>,
 }
 
 impl Callback {
@@ -478,7 +482,7 @@ impl Callback {
         trash: Sender<Trash>,
         status: Arc<Mutex<Status>>,
     ) -> Callback {
-        Callback { engine, commands, trash, status, stereo: vec![0.0; 16384], left: 1, right: 2, midi: None }
+        Callback { engine, commands, trash, status, stereo: vec![0.0; 16384], left: 1, right: 2, midi: None, latency: Duration::ZERO, last_block: None }
     }
 
     /// Hand the MIDI messages of every block to the MIDI thread.
@@ -589,15 +593,31 @@ impl Callback {
         }
         self.engine.wait_ready(Duration::from_secs(10));
         self.empty_garbage();
+        self.hand_over_status();
+    }
+
+    /// The status for the user interface. The peaks are only taken when they
+    /// are really handed on; the ones it has not read yet stay (the larger
+    /// peak wins). Neither waits nor allocates.
+    fn hand_over_status(&mut self) {
         if let Ok(mut st) = self.status.try_lock() {
             let unread = st.levels;
             *st = self.engine.take_status();
             st.levels.merge_peaks(&unread);
+            if let Some((start, heard)) = self.last_block {
+                st.block_at = Some(start);
+                st.heard_at = self.engine.advancing().then_some(heard);
+            }
         }
     }
 
     /// One audio callback: commands, render, distribute, status.
     pub fn fill<T: OutSample>(&mut self, out: &mut [T], channels: usize) {
+        self.fill_at(Instant::now(), out, channels)
+    }
+
+    /// `fill` for a callback that began at `start` (tests choose the time).
+    pub fn fill_at<T: OutSample>(&mut self, start: Instant, out: &mut [T], channels: usize) {
         while let Ok(cmd) = self.commands.try_recv() {
             self.apply(cmd);
         }
@@ -612,13 +632,9 @@ impl Callback {
         }
         self.empty_garbage();
         distribute(&self.stereo[..need], out, channels, self.left, self.right);
-        // the peaks are only taken when they are really handed on; the ones
-        // the user interface has not read yet stay (the larger peak wins)
-        if let Ok(mut st) = self.status.try_lock() {
-            let unread = st.levels;
-            *st = self.engine.take_status();
-            st.levels.merge_peaks(&unread);
-        }
+        let block = Duration::from_secs_f64((need / 2) as f64 / rate.max(1) as f64);
+        self.last_block = Some((start, start + self.latency + block));
+        self.hand_over_status();
     }
 }
 
@@ -628,6 +644,7 @@ impl Source for Callback {
     }
 
     fn set_latency(&mut self, latency: Duration) {
+        self.latency = latency;
         if let Some(sink) = self.midi.as_mut() {
             sink.set_latency(latency);
         }

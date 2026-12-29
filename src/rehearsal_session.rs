@@ -198,6 +198,9 @@ pub struct Session {
     notice: Option<String>,
     /// the last target sent, and when
     last_seek: Option<(f64, Instant)>,
+    /// the song is played alone (`play_alone`); what was loaded before: a
+    /// playlist, or None for the library list
+    alone: Option<Option<String>>,
     /// the rehearsal mix; sent again to every new stream
     mix: MixParams,
     /// left/right gains instead of the mix (the preview of the MP3 backup);
@@ -245,6 +248,7 @@ impl Session {
             parked: None,
             notice: None,
             last_seek: None,
+            alone: None,
             mix: MixParams::default(),
             stereo: None,
             track_names: Default::default(),
@@ -685,6 +689,7 @@ impl Session {
         self.track_names = Default::default();
         self.song_edit = None;
         self.song_mode = false;
+        self.alone = None;
         self.notice = Some(notice);
     }
 
@@ -792,6 +797,73 @@ impl Session {
         }
     }
 
+    // -- one song alone (the lyrics tab) ----------------------------------------
+
+    /// Path of the song that is loaded (or being opened).
+    pub fn current_path(&self) -> Option<&str> {
+        let st = self.current_status().filter(|s| s.state != PlayState::Empty)?;
+        self.entries.get(st.index?).and_then(|e| e.path())
+    }
+
+    /// Load `project` as the only song, so no other one follows it whatever
+    /// the autoplay setting says. If it is loaded already it goes on
+    /// undisturbed, else it is loaded stopped. `leave_alone` goes back to
+    /// the list it was taken from.
+    pub fn play_alone(&mut self, project: &SongProject) {
+        let loaded = self.current_path().map(|p| same_path(p, &project.path)).unwrap_or(false);
+        if loaded && self.alone.is_some() {
+            return;
+        }
+        let back = self.alone.take().unwrap_or_else(|| self.playlist.clone());
+        // a countdown would start the song by itself
+        let goes_on = loaded
+            && self
+                .current_status()
+                .map(|s| !matches!(s.state, PlayState::Waiting | PlayState::Countdown))
+                .unwrap_or(false);
+        let entries = vec![QueueEntry::single(project.clone())];
+        if goes_on {
+            self.swap_queue(entries, None, Vec::new());
+        } else {
+            self.load_queue(entries, None, Vec::new(), 0, false);
+        }
+        self.alone = Some(back);
+    }
+
+    /// After `play_alone`: the playlist that was loaded before, if the song
+    /// is in it, else the library list. The song goes on undisturbed.
+    pub fn leave_alone(&mut self) {
+        let Some(back) = self.alone.take() else { return };
+        let Some(path) = self.current_path().map(str::to_string) else { return };
+        let playlist = back.and_then(|name| {
+            let songs = self.library.iter().find(|(n, _)| *n == name).map(|(_, s)| s.clone())?;
+            Some((Some(name), songs))
+        });
+        for (name, songs) in playlist.into_iter().chain([(None, self.library_songs.clone())]) {
+            let entries = entries_from_playlist(&songs, &self.audio_lib);
+            if find_path(&entries, &path, None).is_some() {
+                self.library_stale = false;
+                self.swap_queue(entries, name, songs);
+                return;
+            }
+        }
+    }
+
+    /// Another queue around the loaded song, which goes on.
+    fn swap_queue(&mut self, entries: Vec<QueueEntry>, playlist: Option<String>, songs: Vec<PlaylistSong>) {
+        let path = self.current_path().map(str::to_string);
+        let at = path.and_then(|p| find_path(&entries, &p, None));
+        self.entries = Arc::new(entries);
+        self.playlist = playlist;
+        self.loaded_songs = songs;
+        self.names_for = None;
+        if self.player.is_some() {
+            self.send(Command::ReplaceQueue(self.entries.clone()));
+        } else if let Some(position) = self.parked.as_ref().map(|p| p.position_seconds) {
+            self.parked = Some(self.offline_status(at.unwrap_or(0), position));
+        }
+    }
+
     // -- the stream ------------------------------------------------------------
 
     /// Make sure a stream with `rate` and the current settings is open.
@@ -880,6 +952,7 @@ impl Session {
         self.loaded_songs = songs;
         self.notice = None;
         self.last_seek = None;
+        self.alone = None;
         self.parked = None;
         self.names_for = None;
         let Some(first) = self.first_readable(at) else {
@@ -1017,6 +1090,22 @@ impl Session {
 
     // -- transport -------------------------------------------------------------
 
+    /// The position (seconds) heard at `now`, and whether the song moves
+    /// on. Right after a jump the status still shows the old place: until
+    /// the next block it is the target, and nothing moves.
+    pub fn heard(&self, st: &Status, now: Instant) -> (f64, bool) {
+        let moving = st.heard_at.is_some() && st.state == PlayState::Playing;
+        let heard = st.heard(now);
+        match self.last_seek {
+            Some((target, when)) if self.player.is_some() && st.block_at.map(|b| b <= when).unwrap_or(true) => {
+                (target, false)
+            }
+            // what is still heard from before the jump is another place
+            Some((target, _)) if moving && st.position_seconds >= target => (heard.max(target), true),
+            _ => (heard, moving),
+        }
+    }
+
     /// Jump to `seconds` (clamped to the song).
     pub fn seek(&mut self, seconds: f64, length: f64) {
         let target = seconds.clamp(0.0, length.max(0.0));
@@ -1117,7 +1206,7 @@ impl Session {
 /// session (and of the user interface around it).
 pub mod memory {
     use super::{Device, Output};
-    use crate::audio_out::{AudioSettings, Callback, Command, StreamInfo, Trash};
+    use crate::audio_out::{AudioSettings, Callback, Command, Source, StreamInfo, Trash};
     use crate::midi_out::PortStatus;
     use crate::rehearsal::{Engine, Levels, PlayState, Status};
     use crate::rehearsal_midi::MidiMsg;
@@ -1125,6 +1214,7 @@ pub mod memory {
     use std::rc::Rc;
     use std::sync::mpsc::{channel, Receiver, Sender};
     use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
 
     #[derive(Default)]
     struct State {
@@ -1158,12 +1248,19 @@ pub mod memory {
 
         /// Render `frames` of the stream that is open (if any).
         pub fn render(&self, frames: usize) {
+            self.render_at(frames, Instant::now(), Duration::ZERO);
+        }
+
+        /// `render` in a callback that begins at `start` and whose block is
+        /// played `latency` later.
+        pub fn render_at(&self, frames: usize, start: Instant, latency: Duration) {
             let cb = self.state.borrow().current.clone();
             if let Some(cb) = cb {
                 let mut out = vec![0.0f32; frames * 2];
                 let mut cb = cb.borrow_mut();
                 cb.apply_pending();
-                cb.fill(&mut out, 2);
+                cb.set_latency(latency);
+                cb.fill_at(start, &mut out, 2);
             }
         }
 
@@ -1584,5 +1681,126 @@ mod tests {
         s.shutdown();
         assert!(song_strips(&SongProject::load(&prj.path, "").unwrap())[0].mute);
         assert!(dev.is_shut_down());
+    }
+
+    /// A key press at a known time gives the place that is heard then, with
+    /// every buffer size and latency, also if a status is a block old.
+    #[test]
+    fn the_heard_position_does_not_depend_on_the_buffer() {
+        let dir = temp_dir("session-heard");
+        let prj = song_at(&dir, "Tap", RATE, 6.0);
+        for frames in [64usize, 256, 1024, 2048] {
+            for latency_ms in [0u64, 5, 40, 200] {
+                let (mut s, dev) = session();
+                s.load_song(&prj);
+                let st = s.poll().unwrap();
+                s.toggle_play(&st);
+                s.seek(1.0, 6.0);
+                let latency = Duration::from_millis(latency_ms);
+                let block = Duration::from_secs_f64(frames as f64 / RATE as f64);
+                let start = Instant::now() + Duration::from_millis(1);
+                let mut next = start;
+                let mut checked = 0;
+                let mut before = 0.0;
+                while next < start + Duration::from_millis(500) {
+                    s.current_status(); // the rings are filled, as in real time
+                    dev.render_at(frames, next, latency);
+                    let st = s.current_status().unwrap();
+                    // looked at right after the block, in the middle, and
+                    // when the status of the block after it was missed
+                    for part in [0.0, 0.5, 1.9] {
+                        let now = next + block.mul_f64(part);
+                        let (heard, moving) = s.heard(&st, now);
+                        // frame 0 of the first block is second 1 of the song
+                        let since = now.saturating_duration_since(start + latency).as_secs_f64();
+                        assert!(moving);
+                        assert!((heard - (1.0 + since)).abs() < 0.002, "{} {}: {} {}", frames, latency_ms, heard, since);
+                        checked += 1;
+                    }
+                    assert!(st.position_seconds > before);
+                    before = st.position_seconds;
+                    next += block;
+                }
+                assert!(checked > 30);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn after_a_jump_the_target_counts_until_the_next_block() {
+        let dir = temp_dir("session-heard-jump");
+        let (mut s, dev) = session();
+        s.play_song(&song_at(&dir, "Jump", RATE, 6.0));
+        s.poll();
+        dev.render(4800);
+        let st = s.current_status().unwrap();
+        assert!(s.heard(&st, Instant::now()).1);
+        s.seek_by(&st, 3.0);
+        // the old status and the one with the jump, but without a block
+        for st in [st.clone(), s.current_status().unwrap()] {
+            let (heard, moving) = s.heard(&st, Instant::now());
+            assert!((heard - 3.1).abs() < 0.001 && !moving, "{}", heard);
+        }
+        std::thread::sleep(Duration::from_millis(2));
+        for _ in 0..3 {
+            dev.render(4800);
+            s.current_status();
+        }
+        let st = s.current_status().unwrap();
+        let (heard, moving) = s.heard(&st, Instant::now());
+        assert!(moving && heard >= 3.1, "{}", heard);
+        // paused: the position of the status
+        s.toggle_play(&st);
+        dev.render(480);
+        let st = s.current_status().unwrap();
+        assert_eq!(s.heard(&st, Instant::now()), (st.position_seconds, false));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_song_alone_is_followed_by_none_in_spite_of_autoplay() {
+        let dir = temp_dir("session-alone");
+        let songs: Vec<SongProject> = ["A", "B", "C"].iter().map(|n| song_at(&dir, n, RATE, 1.0)).collect();
+        let list: Vec<PlaylistSong> = songs.iter().map(entry).collect();
+        let lib = dir.to_str().unwrap().to_string();
+        let (mut s, dev) = session();
+        s.set_autoplay(true);
+        s.set_library(&lib, vec![("Set".into(), list[..2].to_vec())]);
+        s.set_library_songs(list);
+        // it plays in a playlist already: it goes on, alone
+        s.play_playlist("Set");
+        s.play_index(0);
+        s.poll();
+        dev.render(4800);
+        let before = s.current_status().unwrap();
+        s.play_alone(&songs[0]);
+        let st = s.current_status().unwrap();
+        assert_eq!((st.state, st.position_frames, st.queue_len), (PlayState::Playing, before.position_frames, 1));
+        for _ in 0..3 {
+            dev.render(RATE as usize);
+            s.poll();
+        }
+        assert_eq!(state(&s), PlayState::Ended);
+        assert!(s.autoplay());
+        // back to the playlist, the song stays
+        s.leave_alone();
+        assert_eq!((s.loaded_playlist(), s.current_path()), (Some("Set"), Some(songs[0].path.as_str())));
+        // another song is loaded, but does not start; it is not in the
+        // playlist, so the library list comes back
+        s.play_alone(&songs[2]);
+        assert_eq!((state(&s), s.current_path()), (PlayState::Stopped, Some(songs[2].path.as_str())));
+        s.leave_alone();
+        assert!(s.library_is_loaded() && s.loaded_playlist().is_none());
+        assert_eq!(s.current_status().unwrap().index, Some(2));
+        // without an open output, too
+        let (mut s, _dev) = session();
+        s.set_library(&lib, vec![("Set".into(), songs[..2].iter().map(entry).collect())]);
+        s.play_playlist("Set");
+        s.play_alone(&songs[1]);
+        assert_eq!((state(&s), s.current_status().unwrap().queue_len), (PlayState::Stopped, 1));
+        s.leave_alone();
+        assert_eq!((s.loaded_playlist(), s.current_status().unwrap().index), (Some("Set"), Some(1)));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

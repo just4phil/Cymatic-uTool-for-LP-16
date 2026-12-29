@@ -83,6 +83,8 @@ pub const AUTOPLAY_SECONDS: f64 = 5.0;
 const GARBAGE_SLOTS: usize = 8;
 /// Length of the fade-out and fade-in around a jump while playing.
 const FADE_SECONDS: f64 = 0.005;
+/// `Status::heard` goes on for at most this long after the last block.
+const MAX_STATUS_AGE: f64 = 0.5;
 /// How long the reader thread sleeps when every ring is full.
 const READER_IDLE: Duration = Duration::from_millis(5);
 
@@ -171,6 +173,27 @@ pub struct Status {
     pub queue_warnings: Arc<Vec<String>>,
     /// the MIDI of the current song
     pub midi: MidiStatus,
+    /// start of the audio callback this status is from (None: not from one)
+    pub block_at: Option<Instant>,
+    /// when the position (`position_frames`, the end of the block) is
+    /// heard; only while the song moves on, see [`Status::heard`]
+    pub heard_at: Option<Instant>,
+}
+
+impl Status {
+    /// The position (seconds) that is heard at `now`: `position_seconds` is
+    /// the end of the block computed last, which is still on its way to the
+    /// speakers. While the song does not move it is `position_seconds`.
+    pub fn heard(&self, now: Instant) -> f64 {
+        let Some(at) = self.heard_at.filter(|_| self.state == PlayState::Playing) else {
+            return self.position_seconds;
+        };
+        let ahead = at.saturating_duration_since(now).as_secs_f64();
+        // a status may be a few blocks old; if the stream hangs, the
+        // position does not run away
+        let late = now.saturating_duration_since(at).as_secs_f64().min(MAX_STATUS_AGE);
+        (self.position_seconds - ahead + late).clamp(0.0, self.length_seconds.max(0.0))
+    }
 }
 
 /// "m:ss" for a time in seconds (rounded down).
@@ -1593,6 +1616,8 @@ impl Engine {
                 needs_rate: None,
                 queue_warnings: self.no_warnings.clone(),
                 midi: MidiStatus { has_file: false, events_sent: self.midi_sent, last_event: self.last_midi },
+                block_at: None,
+                heard_at: None,
             },
             Some(s) => {
                 let rate = s.song_rate.max(1) as f64;
@@ -1625,6 +1650,8 @@ impl Engine {
                         events_sent: self.midi_sent,
                         last_event: self.last_midi,
                     },
+                    block_at: None,
+                    heard_at: None,
                 }
             }
         };
@@ -1636,6 +1663,18 @@ impl Engine {
         st.countdown_seconds = self.countdown as f64 / self.output_rate.max(1) as f64;
         st.queue_warnings = self.skipped.clone();
         st
+    }
+
+    /// The song moves on with every block: it plays, its files are read far
+    /// enough and no jump is under way.
+    pub fn advancing(&self) -> bool {
+        self.state == PlayState::Playing
+            && self.pending.is_none()
+            && self
+                .song
+                .as_ref()
+                .map(|s| s.song_rate == self.output_rate && s.primed && !matches!(s.fade, Fade::Out(_) | Fade::Wait))
+                .unwrap_or(false)
     }
 
     /// Let the opener finish what the engine asked for (no waiting for the
