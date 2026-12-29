@@ -220,6 +220,10 @@ impl RehearsalPanel {
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     text_and_chords(ui, set);
+                    ui.add_space(8.0);
+                    ui.label(RichText::new(tr!("lyrics.set_font")).size(13.0).color(DIM));
+                    let font = egui::DragValue::new(&mut set.font_percent).clamp_range(LyricsSettings::FONT_PERCENT).suffix(" %").speed(0.1);
+                    ui.add(font).on_hover_text(tr!("lyrics.set_font_tip"));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let path = self.session.current_path().map(str::to_string);
                         let button = egui::Button::new(RichText::new(tr!("lyrics.mode_edit")).size(14.0).color(TEXT)).min_size(vec2(90.0, 26.0));

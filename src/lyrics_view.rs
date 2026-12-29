@@ -125,6 +125,9 @@ pub enum Ink {
     /// the chords of the running line, of lines to come
     Chord,
     ComingChord,
+    /// the line before the running one, and a cue behind it
+    Past,
+    PastCue,
 }
 
 impl Ink {
@@ -137,6 +140,8 @@ impl Ink {
             Ink::ComingPause => [60, 115, 170],
             Ink::Chord => [120, 220, 120],
             Ink::ComingChord => [75, 140, 75],
+            Ink::Past => [120, 120, 120],
+            Ink::PastCue => [150, 105, 20],
         }
     }
 }
@@ -171,7 +176,8 @@ pub struct Stage {
     pub blocks: Vec<Block>,
     /// index of the running line (to slide when it moves on by one)
     pub current: Option<usize>,
-    /// the line that just went, while the text slides up
+    /// the line before the running one; it stays above it, so a singer can
+    /// finish it when the next one turns white early
     pub gone: Option<Block>,
     /// a blank line belongs between that line and the running one
     pub current_gap: bool,
@@ -333,7 +339,7 @@ pub fn listening(song: &str, lyrics: &Lyrics, pos: f64, lead: f64, tempo: &[Temp
     }
     let gone = current.and_then(|i| i.checked_sub(1)).map(|i| {
         let l = &lines[i];
-        Block::line(l, if l.pause { Ink::ComingPause } else { Ink::Coming })
+        Block::line(l, if l.pause { Ink::ComingPause } else { Ink::Past })
     });
     Stage {
         blocks,
@@ -381,7 +387,13 @@ pub fn tapping(song: &str, tapper: &Tapper, pos: f64) -> Stage {
     Stage {
         blocks,
         current,
-        gone: current.and_then(|i| i.checked_sub(1)).map(|i| block(i, false).0),
+        gone: current.and_then(|i| i.checked_sub(1)).map(|i| {
+            let mut b = block(i, false).0;
+            if let Block::Text { ink: ink @ Ink::Coming, .. } = &mut b {
+                *ink = Ink::Past;
+            }
+            b
+        }),
         current_gap: current.map(|i| gap_above(i, block(i, true).1)).unwrap_or(false),
         left: bar_left(song, current.map(|i| doc.part(i)).unwrap_or("")),
         right: String::new(),

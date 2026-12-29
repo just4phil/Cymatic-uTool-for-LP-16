@@ -75,6 +75,15 @@ fn margin(size: egui::Vec2) -> f32 {
 pub struct StageView {
     current: Option<usize>,
     slide: Option<Instant>,
+    /// where the running line was in the last picture (share of the height),
+    /// the line above it and whether a blank line was between them
+    at: f32,
+    above: Option<Block>,
+    above_gap: bool,
+    /// while it slides: where the line began that is above now, and the one
+    /// that leaves the picture
+    from: f32,
+    leaving: Option<(Block, bool)>,
 }
 
 impl StageView {
@@ -87,6 +96,8 @@ impl StageView {
             let one_on = matches!((self.current, stage.current), (Some(a), Some(b)) if b == a + 1);
             self.slide = one_on.then_some(now);
             self.current = stage.current;
+            self.from = self.at;
+            self.leaving = self.above.take().map(|b| (b, self.above_gap));
         }
         let part = self.slide.map(|s| now.saturating_duration_since(s).as_secs_f32() / SLIDE.as_secs_f32()).unwrap_or(1.0);
         if part >= 1.0 {
@@ -112,22 +123,39 @@ impl StageView {
                 let above = if chords.is_empty() { 0.0 } else { CHORD * row };
                 if paint && y < bottom && y + above + row > rect.top() {
                     if !chords.is_empty() {
-                        let ink = if *ink == Ink::Now { Ink::Chord } else { Ink::ComingChord };
-                        draw_chords(&p, pos2(x, y), FONT_SIZE * unit, size.x - 2.0 * margin(size), text, chords, color(ink));
+                        let chord = if *ink == Ink::Now { Ink::Chord } else { Ink::ComingChord };
+                        draw_chords(&p, pos2(x, y), FONT_SIZE * unit, size.x - 2.0 * margin(size), text, chords, color(chord));
                     }
-                    draw_row(&p, pos2(x, y + above), FONT_SIZE * unit, text, color(*ink), cue);
+                    draw_row(&p, pos2(x, y + above), FONT_SIZE * unit, text, *ink, cue);
                 }
                 y += above + row;
             }
             y - top
         };
 
+        // the running line is the second one: room for the line before it is
+        // kept even if there is none, so it does not jump
         let mut y = rect.top() + margin(size);
-        if let (true, Some(gone)) = (part < 1.0, &stage.gone) {
-            let high = block(gone, y, false);
-            let distance = high + between + if stage.current_gap { blank } else { 0.0 };
-            y += distance * (1.0 - part);
-            block(gone, y - distance, true);
+        let distance = |gap: bool| between + if gap { blank } else { 0.0 };
+        if stage.current.is_some() {
+            let with_chords = |b: &Block| matches!(b, Block::Text { chords: Some(c), .. } if !c.is_empty());
+            let chords = stage.blocks.iter().chain(&stage.gone).any(with_chords);
+            let least = row * if chords { 1.0 + CHORD } else { 1.0 } + between;
+            let high = stage.gone.as_ref().map(|b| block(b, y, false) + distance(stage.current_gap)).unwrap_or(0.0);
+            y += least.max(high);
+            self.at = (y - rect.top()) / size.y;
+            if let Some(gone) = &stage.gone {
+                let top = y - high;
+                let shift = if part < 1.0 { (rect.top() + self.from * size.y - top) * (1.0 - part) } else { 0.0 };
+                block(gone, top + shift, true);
+                if let (true, Some((b, gap))) = (part < 1.0, &self.leaving) {
+                    let high = block(b, y, false) + distance(*gap);
+                    block(b, top + shift - high, true);
+                }
+                y += shift;
+            }
+            self.above = stage.gone.clone();
+            self.above_gap = stage.current_gap;
         }
         for b in &stage.blocks {
             if y >= bottom {
@@ -177,7 +205,9 @@ fn draw_chords(p: &Painter, at: Pos2, size: f32, room: f32, text: &str, chords: 
 }
 
 /// One row: the text and the cue behind it.
-fn draw_row(p: &Painter, at: Pos2, size: f32, text: &str, ink: Color32, cue: &str) {
+fn draw_row(p: &Painter, at: Pos2, size: f32, text: &str, ink: Ink, cue: &str) {
+    let cue_ink = color(if ink == Ink::Past { Ink::PastCue } else { Ink::Cue });
+    let ink = color(ink);
     let mut at = at - vec2(0.0, RISE * size);
     if !text.is_empty() {
         let galley = p.layout_no_wrap(text.to_string(), font(size), ink);
@@ -186,8 +216,7 @@ fn draw_row(p: &Painter, at: Pos2, size: f32, text: &str, ink: Color32, cue: &st
         at.x += w + width_of(p.ctx(), " ") * size;
     }
     if !cue.is_empty() {
-        let ink = color(Ink::Cue);
-        p.galley(at, p.layout_no_wrap(cue.to_string(), font(size), ink), ink);
+        p.galley(at, p.layout_no_wrap(cue.to_string(), font(size), cue_ink), cue_ink);
     }
 }
 
@@ -245,6 +274,27 @@ mod tests {
             assert!(draw(Some(1), 10) && draw(Some(1), 150));
             assert!(!draw(Some(1), 200));
             assert!(!draw(Some(5), 300) && !draw(Some(4), 400));
+        });
+    }
+
+    #[test]
+    fn the_running_line_keeps_the_second_place() {
+        in_frame(1.0, |ctx| {
+            let painter = ctx.layer_painter(egui::LayerId::background());
+            let rect = Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0));
+            let line = |t: &str| Block::Text { text: t.into(), ink: Ink::Past, cue: String::new(), chords: Some(vec![(0, "Am".into())]) };
+            let at = |gone: Option<Block>| {
+                let mut view = StageView::default();
+                let stage = Stage { blocks: vec![line("la")], current: Some(1), gone, ..Default::default() };
+                view.draw(&painter, rect, &stage, 17.0, Instant::now());
+                view.at * 900.0
+            };
+            // text, chords and the distance to the next line
+            let row = ROW * 0.17 * 900.0;
+            let expected = 32.0 + row * (1.0 + CHORD + 0.25);
+            assert!((at(None) - expected).abs() < 0.1 && (at(Some(line("la"))) - expected).abs() < 0.1);
+            // a long line before it is shown in full, too
+            assert!(at(Some(line(&"la ".repeat(40)))) > expected + 0.9 * row);
         });
     }
 }
