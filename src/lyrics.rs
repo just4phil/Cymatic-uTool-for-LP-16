@@ -106,10 +106,12 @@ enum Stamp<'a> {
 fn stamp(line: &str) -> Stamp<'_> {
     let Some((head, text)) = line.split_once('|') else { return Stamp::None };
     let head = head.trim();
-    if head.is_empty() || !head.chars().all(|c| c.is_ascii_digit() || "-.,:".contains(c)) {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    // a typing error like "0:2x.310" is meant as a time, too
+    let begins_like_one = head.len() <= 12 && head.split_once(':').map(|(min, _)| digits(min.trim())).unwrap_or(false);
+    if head.is_empty() || !begins_like_one && !head.chars().all(|c| c.is_ascii_digit() || "-.,:".contains(c)) {
         return Stamp::None;
     }
-    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     let parse = || -> Option<i64> {
         let (min, sec) = head.split_once(':')?;
         let (whole, frac) = sec.split_once('.').unwrap_or((sec, "0"));
@@ -494,6 +496,13 @@ pub(crate) mod tests {
 
     fn texts(l: &Lyrics) -> Vec<&str> {
         l.lines.iter().map(|l| l.text.as_str()).collect()
+    }
+
+    #[test]
+    fn a_typing_error_in_a_time_is_an_error() {
+        let bad = |t: &str| Document::parse(t).1.len();
+        assert_eq!((bad("0:2x.310 | la"), bad("0:28 310 | la"), bad("0;28 | la")), (1, 1, 0));
+        assert_eq!((bad("la: 1 | lo"), bad("la 0:28 | lo"), bad("0:28.310 | la")), (0, 0, 0));
     }
 
     #[test]

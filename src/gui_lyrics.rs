@@ -1,7 +1,7 @@
 //! The "Lyrics" tab: the songs with the state of their lyrics on the left,
-//! the picture for the singer in the middle, the keys on the right. Two
-//! modes: listen (the lyrics run along) and tap (Space gives the next line
-//! its time). What the keys do is in `lyrics_tap`, the picture in
+//! the picture for the singer in the middle, the keys on the right. Three
+//! modes: listen (the lyrics run along), tap (Space gives the next line its
+//! time) and edit (the text of the file, by hand). What the keys do is in `lyrics_tap`, the picture in
 //! `lyrics_view`, the file in `lyrics_file`; this only draws and calls them.
 //!
 //! The player is that of the Rehearsal tab, but with one song alone.
@@ -9,6 +9,8 @@
 use crate::gui_app::{DIM, GREEN, LINE, ORANGE, PANEL, RED, TEXT};
 use crate::gui_lyrics_stage::{fit, StageView};
 use crate::gui_rehearsal::{RehearsalPanel, TRANSPORT_SMALL};
+use eframe::egui::text::{CCursor, LayoutJob, TextFormat};
+use eframe::egui::text_selection::CCursorRange;
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Key, Margin, RichText, Sense, Stroke, Ui};
 use lp16_tool::lyrics::{Document, LineError, Lyrics};
 use lp16_tool::lyrics_file::{check_times, times_checked, LyricsFile, Saved};
@@ -20,9 +22,11 @@ use lp16_tool::rehearsal_session::{Session, SONG_SAVE_DELAY};
 use lp16_tool::{read_midi_events, song_info, tr, SongProject, Tempo};
 use std::io;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+const BLUE: Color32 = Color32::from_rgb(90, 170, 255);
 const LIST_WIDTH: f32 = 270.0;
 const MIN_LIST_WIDTH: f32 = 160.0;
 const KEYS_WIDTH: f32 = 215.0;
@@ -133,6 +137,24 @@ fn pressed_actions(ctx: &egui::Context) -> Vec<Action> {
     out
 }
 
+/// The text of the file while it is written by hand.
+struct Editor {
+    text: String,
+    /// something was written: one step to take back in the other modes
+    changed: bool,
+    /// the field has its own undo; a new one for each time it is opened, so
+    /// it never goes back behind changes made in the other modes
+    id: u64,
+    focus: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mode {
+    Listen,
+    Tap,
+    Edit,
+}
+
 /// The song that is shown.
 struct OpenSong {
     path: String,
@@ -147,6 +169,12 @@ struct OpenSong {
     /// because a slow disk would delay the frame and with it a tap
     saving: Option<(u64, JoinHandle<(LyricsFile, io::Result<Saved>)>)>,
     tapper: Tapper,
+    /// the lyrics as they were read or written by hand, with every blank
+    /// line, and the revision this is true for
+    raw: (u64, String),
+    /// revision `errors` and `check` are true for
+    seen: u64,
+    editor: Option<Editor>,
     errors: Vec<LineError>,
     /// the times come from this other version of the song and nobody has
     /// checked them yet
@@ -178,6 +206,9 @@ impl OpenSong {
             file: None,
             saving: None,
             tapper: Tapper::default(),
+            raw: (0, String::new()),
+            seen: 0,
+            editor: None,
             errors: Vec::new(),
             check: None,
             shown: None,
@@ -212,15 +243,83 @@ impl OpenSong {
         self.tapper = Tapper::new(doc);
         self.errors = errors;
         self.saved = self.tapper.revision();
+        self.seen = self.saved;
+        self.raw = (self.saved, text.trim_start_matches('\u{feff}').replace("\r\n", "\n"));
+        if self.editor.is_some() {
+            self.open_editor();
         // new lyrics are tapped first, others are listened to
-        if self.editable() && self.tapper.doc().untapped() {
+        } else if self.editable() && self.tapper.doc().untapped() {
             self.tapper.toggle_mode(0);
         }
     }
 
+    /// What belongs in the file.
+    fn text(&self) -> String {
+        if self.raw.0 == self.tapper.revision() {
+            return self.raw.1.clone();
+        }
+        self.tapper.tidy().write()
+    }
+
+    fn mode(&self) -> Mode {
+        match (&self.editor, self.tapper.tapping()) {
+            (Some(_), _) => Mode::Edit,
+            (None, true) => Mode::Tap,
+            (None, false) => Mode::Listen,
+        }
+    }
+
+    fn set_mode(&mut self, mode: Mode, pos: i64) {
+        if mode == self.mode() || mode == Mode::Tap && !self.editable() || mode == Mode::Edit && !self.writable() {
+            return;
+        }
+        self.editor = None;
+        if self.tapper.tapping() != (mode == Mode::Tap) {
+            self.tapper.toggle_mode(pos);
+        }
+        if mode == Mode::Edit {
+            self.open_editor();
+        }
+    }
+
+    fn open_editor(&mut self) {
+        static OPENED: AtomicU64 = AtomicU64::new(0);
+        let id = OPENED.fetch_add(1, Ordering::Relaxed);
+        self.editor = Some(Editor { text: self.text(), changed: false, id, focus: true });
+    }
+
+    /// Take over what was written in the editor.
+    fn written(&mut self, pos: i64) {
+        let Some(e) = self.editor.as_mut() else { return };
+        let doc = Document::parse(&e.text).0;
+        if e.changed {
+            self.tapper.amend(doc, pos);
+        } else {
+            self.tapper.replace(doc, pos);
+        }
+        e.changed = true;
+        self.raw = (self.tapper.revision(), e.text.clone());
+        self.look();
+    }
+
+    /// Find the errors and the note about the times again after a change.
+    fn look(&mut self) {
+        if self.seen != self.tapper.revision() {
+            self.seen = self.tapper.revision();
+            let text = self.text();
+            self.errors = Document::parse(&text).1;
+            self.check = check_times(&text).map(str::to_string);
+        }
+    }
+
+    /// The file can be written.
+    fn writable(&self) -> bool {
+        self.file.is_some() || self.saving.is_some()
+    }
+
     /// There is something to tap, and saving it loses nothing.
     fn editable(&self) -> bool {
-        (self.file.is_some() || self.saving.is_some()) && self.errors.is_empty() && !self.tapper.doc().lines.is_empty()
+        self.writable() && self.errors.is_empty() && !self.tapper.doc().lines.is_empty()
     }
 
     /// Notice a change of the lyrics.
@@ -237,7 +336,7 @@ impl OpenSong {
             return;
         }
         let Some(mut file) = self.file.take() else { return };
-        let text = self.tapper.tidy().write();
+        let text = self.text();
         let ctx = ctx.clone();
         let job = std::thread::spawn(move || {
             let result = file.save(&text, false);
@@ -280,7 +379,7 @@ impl OpenSong {
         self.finish_saving(true);
         self.note_change();
         if self.dirty.take().is_some() {
-            let (revision, text) = (self.tapper.revision(), self.tapper.tidy().write());
+            let (revision, text) = (self.tapper.revision(), self.text());
             if let Some(file) = self.file.as_mut() {
                 let result = file.save(&text, force);
                 self.saved_as(revision, result);
@@ -413,7 +512,7 @@ impl LyricsPanel {
         self.leave(session);
         if let Some(o) = self.open.as_mut().filter(|o| o.dirty.is_some()) {
             if let Some(f) = &o.file {
-                let _ = f.save_aside(&o.tapper.tidy().write());
+                let _ = f.save_aside(&o.text());
             }
         }
     }
@@ -439,8 +538,12 @@ impl LyricsPanel {
         }
         self.cue = None;
         self.view = StageView::default();
+        let editing = self.open.as_ref().map(|o| o.editor.is_some()).unwrap_or(false);
         match OpenSong::load(path, &self.audio_lib) {
-            Ok(o) => {
+            Ok(mut o) => {
+                if editing {
+                    o.set_mode(Mode::Edit, 0);
+                }
                 self.error = None;
                 session.play_alone(&o.project);
                 self.open = Some(o);
@@ -530,7 +633,8 @@ impl LyricsPanel {
         let lead = set.lead_ms as f64;
 
         let conflict = self.open.as_ref().map(|o| o.conflict).unwrap_or(false);
-        if keys && !conflict && self.cue.is_none() && !ctx.wants_keyboard_input() {
+        let editing = self.open.as_ref().map(|o| o.editor.is_some()).unwrap_or(false);
+        if keys && !conflict && !editing && self.cue.is_none() && !ctx.wants_keyboard_input() {
             for action in pressed_actions(&ctx) {
                 // several keys in one frame: each one sees what the one
                 // before did to the player
@@ -568,6 +672,9 @@ impl LyricsPanel {
             ctx.request_repaint();
         }
 
+        if let Some(o) = self.open.as_mut() {
+            o.look();
+        }
         let tapping = self.open.as_ref().map(|o| o.tapper.tapping()).unwrap_or(false);
         if tapping && player.session.is_playing() {
             ctx.request_repaint(); // full frame rate, or a press is seen late
@@ -589,7 +696,7 @@ impl LyricsPanel {
                 let on = self.open.as_ref().map(|o| same_path(&o.path, &s.path)).unwrap_or(false);
                 // the one that is open may be ahead of its file
                 let state = match &self.open {
-                    Some(o) if on && (o.file.is_some() || o.saving.is_some()) => State::of(o.tapper.doc(), &o.errors),
+                    Some(o) if on && o.writable() => State::of(o.tapper.doc(), &o.errors),
                     _ => s.state,
                 };
                 if song_row(ui, &s.name, state, on) && !on {
@@ -609,9 +716,30 @@ impl LyricsPanel {
         let editable = o.editable();
         let tapping = o.tapper.tapping();
         ui.spacing_mut().item_spacing.y = 3.0;
-        let (title, color) = if tapping { (tr!("lyrics.mode_tap"), ORANGE) } else { (tr!("lyrics.mode_listen"), TEXT) };
+        let (title, color) = match o.mode() {
+            Mode::Listen => (tr!("lyrics.mode_listen"), TEXT),
+            Mode::Tap => (tr!("lyrics.mode_tap"), ORANGE),
+            Mode::Edit => (tr!("lyrics.mode_edit"), ORANGE),
+        };
         ui.label(RichText::new(title).size(18.0).strong().color(color));
         ui.add_space(4.0);
+        if o.editor.is_some() {
+            for (what, meaning) in [
+                ("0:28.310 | …", tr!("lyrics.help_time")),
+                ("…", tr!("lyrics.help_open")),
+                ("== Verse 1 ==", tr!("lyrics.help_heading")),
+                ("… {STOP}", tr!("lyrics.help_cue")),
+                ("0:42.000 | {SOLO}", tr!("lyrics.help_pause")),
+                ("> …", tr!("lyrics.help_gap")),
+                ("[Am]", tr!("lyrics.help_chord")),
+                ("# …", tr!("lyrics.help_comment")),
+            ] {
+                ui.label(RichText::new(what).monospace().size(13.0).color(TEXT));
+                ui.add(egui::Label::new(RichText::new(meaning).size(12.5).color(DIM)).wrap(true));
+                ui.add_space(6.0);
+            }
+            return None;
+        }
         if self.cue.is_some() {
             ui.label(RichText::new(tr!("lyrics.cue_keys")).size(13.0).color(DIM));
             return None;
@@ -672,13 +800,20 @@ impl LyricsPanel {
 
         // mode, time, part, open lines
         ui.horizontal(|ui| {
-            let tapping = o.tapper.tapping();
-            for (on, text) in [(!tapping, tr!("lyrics.mode_listen")), (tapping, tr!("lyrics.mode_tap"))] {
+            let now_on = o.mode();
+            let tapping = now_on == Mode::Tap;
+            for (mode, text, can) in [
+                (Mode::Listen, tr!("lyrics.mode_listen"), true),
+                (Mode::Tap, tr!("lyrics.mode_tap"), o.editable()),
+                (Mode::Edit, tr!("lyrics.mode_edit"), o.writable()),
+            ] {
+                let on = mode == now_on;
                 let button = egui::Button::new(RichText::new(text).size(15.0).color(if on { Color32::WHITE } else { TEXT }))
                     .fill(if on { ORANGE } else { PANEL })
                     .min_size(vec2(90.0, 28.0));
-                if ui.add_enabled(on || o.editable(), button).clicked() && !on {
-                    *clicked = Some(Action::Mode);
+                if ui.add_enabled(on || can, button).clicked() && !on && self.cue.is_none() {
+                    o.set_mode(mode, place.pos as i64);
+                    ui.ctx().request_repaint();
                 }
             }
             ui.add_space(12.0);
@@ -693,7 +828,7 @@ impl LyricsPanel {
                 Some(i) => o.shown.as_ref().map(|(_, l)| l.part(i)).unwrap_or(""),
                 None => "",
             };
-            ui.label(RichText::new(part).size(15.0).color(Color32::from_rgb(90, 170, 255)));
+            ui.label(RichText::new(part).size(15.0).color(BLUE));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let (text, color) = State::of(o.tapper.doc(), &o.errors).label();
                 ui.add_space(8.0);
@@ -708,9 +843,13 @@ impl LyricsPanel {
             ui.horizontal_wrapped(|ui| {
                 say(ui, &tr!("lyrics.check_times", name = from), ORANGE);
                 if o.editable() && ui.button(tr!("lyrics.times_ok")).clicked() {
-                    let doc = Document::parse(&times_checked(&o.tapper.tidy().write())).0;
-                    o.tapper.replace(doc, place.pos as i64);
-                    o.check = None;
+                    let text = times_checked(&o.text());
+                    o.tapper.replace(Document::parse(&text).0, place.pos as i64);
+                    o.raw = (o.tapper.revision(), text);
+                    if o.editor.is_some() {
+                        o.open_editor();
+                    }
+                    o.look();
                 }
             });
         }
@@ -731,12 +870,20 @@ impl LyricsPanel {
         let below = 104.0;
         let area = ui.available_rect_before_wrap();
         let area = egui::Rect::from_min_size(area.min, vec2(area.width(), (area.height() - below).max(60.0)));
-        let rect = fit(area);
-        ui.allocate_rect(egui::Rect::from_min_size(area.min, vec2(area.width(), rect.height())), Sense::hover());
-        if self.view.draw(ui.painter(), rect, &stage, set.font_percent as f32, now) {
-            ui.ctx().request_repaint();
+        if let Some(e) = o.editor.as_mut() {
+            let changed = ui.allocate_ui_at_rect(area, |ui| text_field(ui, e, &o.errors, area.height())).inner;
+            ui.advance_cursor_after_rect(area);
+            if changed {
+                o.written(place.pos as i64);
+            }
+        } else {
+            let rect = fit(area);
+            ui.allocate_rect(egui::Rect::from_min_size(area.min, vec2(area.width(), rect.height())), Sense::hover());
+            if self.view.draw(ui.painter(), rect, &stage, set.font_percent as f32, now) {
+                ui.ctx().request_repaint();
+            }
+            ui.painter().rect_stroke(rect, 0.0, Stroke::new(1.0_f32, LINE));
         }
-        ui.painter().rect_stroke(rect, 0.0, Stroke::new(1.0_f32, LINE));
         ui.add_space(8.0);
 
         if self.cue.is_some() {
@@ -828,6 +975,68 @@ impl LyricsPanel {
             None => {}
         }
     }
+}
+
+/// The text of the file with line numbers; lines are not wrapped, so the
+/// numbers are those of the file. True if something was written.
+fn text_field(ui: &mut Ui, e: &mut Editor, errors: &[LineError], height: f32) -> bool {
+    const SIZE: f32 = 15.0;
+    const NUMBERS: f32 = 42.0;
+    let font = FontId::monospace(SIZE);
+    let wrong: Vec<usize> = errors.iter().map(|e| e.line).collect();
+    // times and comments step back, headings and errors stand out
+    let mut layouter = |ui: &Ui, text: &str, _wrap: f32| {
+        let mut job = LayoutJob::default();
+        let mut put = |part: &str, color: Color32| job.append(part, 0.0, TextFormat::simple(font.clone(), color));
+        for (i, line) in text.split_inclusive('\n').enumerate() {
+            let start = line.trim_start();
+            match line.find('|') {
+                _ if wrong.contains(&(i + 1)) => put(line, RED),
+                _ if start.starts_with('#') => put(line, DIM),
+                _ if start.starts_with("==") => put(line, BLUE),
+                Some(at) if start.starts_with(|c: char| c.is_ascii_digit()) => {
+                    put(&line[..=at], ORANGE);
+                    put(&line[at + 1..], TEXT);
+                }
+                _ => put(line, TEXT),
+            }
+        }
+        job.wrap.max_width = f32::INFINITY;
+        ui.fonts(|f| f.layout_job(job))
+    };
+    let row = ui.fonts(|f| f.row_height(&FontId::monospace(SIZE)));
+    let mut changed = false;
+    egui::ScrollArea::both().id_source(("lyrics_editor_scroll", e.id)).auto_shrink([false, false]).max_height(height).show(ui, |ui| {
+        ui.visuals_mut().extreme_bg_color = Color32::from_rgb(25, 25, 25);
+        ui.horizontal_top(|ui| {
+            ui.add_space(NUMBERS);
+            let mut out = egui::TextEdit::multiline(&mut e.text)
+                .id_source(("lyrics_editor", e.id))
+                .hint_text(tr!("lyrics.edit_hint"))
+                .desired_width(f32::INFINITY)
+                .desired_rows(((height - 8.0) / row).max(3.0) as usize)
+                .lock_focus(true)
+                .layouter(&mut layouter)
+                .show(ui);
+            if std::mem::take(&mut e.focus) {
+                // begin at the top; the field itself would go to the end
+                out.state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(0))));
+                out.state.store(ui.ctx(), out.response.id);
+                out.response.request_focus();
+            }
+            changed = out.response.changed();
+            let visible = ui.clip_rect();
+            for (i, r) in out.galley.rows.iter().enumerate() {
+                let y = out.galley_pos.y + r.min_y();
+                if y + row >= visible.top() && y <= visible.bottom() {
+                    let color = if wrong.contains(&(i + 1)) { RED } else { DIM };
+                    let at = pos2(out.response.rect.left() - 8.0, y);
+                    ui.painter().text(at, Align2::RIGHT_TOP, i + 1, FontId::monospace(SIZE), color);
+                }
+            }
+        });
+    });
+    changed
 }
 
 /// Where the song is at `at`.
@@ -1098,5 +1307,64 @@ mod tests {
         r.panel.enter(&mut r.player.session);
         r.frame(vec![]);
         assert_eq!((r.panel.open.as_ref().unwrap().path.as_str(), r.state()), (prj.path.as_str(), PlayState::Playing));
+    }
+
+    #[test]
+    fn writing_by_hand() {
+        let text = "# note\n\n\n0:01.000 | la\n\nlo\n";
+        let mut r = Rig::new("edit", &[("A", Some(text)), ("B", None)], 3);
+        let disk = |r: &Rig, n: &str| std::fs::read_to_string(path_of(&r.song(n))).unwrap();
+        r.select("A");
+        r.panel.open.as_mut().unwrap().set_mode(Mode::Edit, 0);
+        r.frame(vec![]);
+        r.frame(vec![]);
+        // everything in the file is there, and looking changes nothing
+        assert_eq!(r.panel.open.as_ref().unwrap().editor.as_ref().unwrap().text, text);
+        r.panel.save_now();
+        assert!(!r.dir.join("A.songtext.bak").exists());
+        // letters and Space are written, they are no keys of the tab
+        r.frame(vec![Rig::event(Key::Space, true), egui::Event::Text(" x".into())]);
+        assert_eq!(r.state(), PlayState::Stopped);
+        r.frame(vec![Rig::event(Key::Enter, true)]);
+        r.frame(vec![egui::Event::Text("0:0x | lu".into())]);
+        let o = r.panel.open.as_ref().unwrap();
+        let now = o.editor.as_ref().unwrap().text.clone();
+        assert!(now.starts_with(" x\n0:0x | lu# note") && now.len() == text.len() + 12, "{:?}", now);
+        // an error is found at once, stops tapping, but is saved as written
+        assert_eq!(o.errors.len(), 1);
+        assert!(!o.editable());
+        assert!(r.panel.save_now());
+        assert_eq!(disk(&r, "A"), now);
+        assert_eq!(std::fs::read_to_string(r.dir.join("A.songtext.bak")).unwrap(), text);
+        // back in the other modes all of it is one step
+        let o = r.panel.open.as_mut().unwrap();
+        o.set_mode(Mode::Tap, 0);
+        assert_eq!(o.mode(), Mode::Edit);
+        o.set_mode(Mode::Listen, 0);
+        o.tapper.undo(0);
+        r.frame(vec![]);
+        let o = r.panel.open.as_ref().unwrap();
+        assert!(o.errors.is_empty() && o.tapper.doc() == &Document::parse(text).0 && !o.tapper.can_undo());
+        // a song without lyrics gets some, and the editor stays open
+        r.panel.open.as_mut().unwrap().set_mode(Mode::Edit, 0);
+        r.select("B");
+        r.frame(vec![]);
+        r.frame(vec![]);
+        r.frame(vec![egui::Event::Paste("one\ntwo".into())]);
+        r.panel.leave(&r.player.session);
+        assert_eq!(disk(&r, "B"), "one\ntwo");
+        assert_eq!(r.panel.songs[1].state, State::Untapped);
+    }
+
+    #[test]
+    fn tapped_times_are_in_the_editor() {
+        let mut r = Rig::new("edit-tap", &[("A", Some("la\nlo\n"))], 3);
+        r.select("A");
+        let o = r.panel.open.as_mut().unwrap();
+        o.tapper.tap(1000);
+        o.set_mode(Mode::Edit, 1200);
+        assert_eq!(o.editor.as_ref().unwrap().text, "0:01.000 | la\nlo\n");
+        o.set_mode(Mode::Tap, 1200);
+        assert_eq!((o.mode(), o.tapper.current(1200)), (Mode::Tap, Some(0)));
     }
 }

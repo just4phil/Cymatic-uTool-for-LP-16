@@ -199,6 +199,13 @@ impl Tapper {
         self.next = self.after(pos);
     }
 
+    /// Replace the whole text as part of the change before (writing on in
+    /// the editor is one step to take back, not one per letter).
+    pub fn amend(&mut self, doc: Document, pos: i64) {
+        self.doc = doc;
+        self.restored(pos);
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }
