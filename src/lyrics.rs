@@ -10,7 +10,7 @@
 //! ```
 //!
 //! Every time counts from the first sample of the song, like the position
-//! of the player. `[...]` is a chord (kept, not shown), `{...}` a cue
+//! of the player. `[...]` is a chord (shown if wanted), `{...}` a cue
 //! shown in colour, a line that is only a cue is a pause from there on,
 //! `>` before the text asks for a blank line above.
 //!
@@ -66,6 +66,38 @@ pub fn line_text(raw: &str) -> LineText {
     } else {
         LineText { text, cue, pause: false }
     }
+}
+
+/// The chords of a raw line and where they belong: the character of
+/// `line_text(raw).text` they stand above.
+pub fn chords(raw: &str) -> Vec<(usize, String)> {
+    let body = raw.trim_start();
+    let mut rest = body.strip_prefix('>').unwrap_or(body);
+    let mut out = Vec::new();
+    // characters of the text so far; a space counts when a word follows
+    let (mut len, mut space) = (0, false);
+    while let Some(c) = rest.chars().next() {
+        let close = match c {
+            '[' => Some(']'),
+            '{' => Some('}'),
+            _ => None,
+        };
+        if let Some(end) = close.and_then(|close| rest.find(close)) {
+            if c == '[' && !rest[1..end].trim().is_empty() {
+                out.push((len + (space && len > 0) as usize, rest[1..end].trim().to_string()));
+            }
+            rest = &rest[end + 1..];
+            continue;
+        }
+        if c.is_whitespace() {
+            space = true;
+        } else {
+            len += 1 + (space && len > 0) as usize;
+            space = false;
+        }
+        rest = &rest[c.len_utf8()..];
+    }
+    out
 }
 
 /// The line asks for a blank line above it (`>`).
@@ -310,6 +342,8 @@ pub struct ShowLine {
     /// the sung text, or the name of the pause
     pub text: String,
     pub cue: String,
+    /// see `chords`
+    pub chords: Vec<(usize, String)>,
     pub pause: bool,
     /// a blank line above
     pub gap: bool,
@@ -375,6 +409,7 @@ impl Lyrics {
                     start,
                     text: t.text,
                     cue: t.cue,
+                    chords: chords(&l.raw),
                     pause: t.pause,
                     gap: !headings.is_empty() || has_gap(&l.raw),
                     headings,
@@ -410,6 +445,7 @@ impl Lyrics {
             start,
             text,
             cue: String::new(),
+            chords: Vec::new(),
             pause: true,
             gap: false,
             headings: Vec::new(),
@@ -496,6 +532,19 @@ pub(crate) mod tests {
 
     fn texts(l: &Lyrics) -> Vec<&str> {
         l.lines.iter().map(|l| l.text.as_str()).collect()
+    }
+
+    #[test]
+    fn chords_stand_above_their_syllable() {
+        let at = |raw: &str| chords(raw).into_iter().map(|(i, c)| format!("{}{}", i, c)).collect::<Vec<_>>().join(" ");
+        assert_eq!(at("[Am]la lo[C]lo"), "0Am 5C");
+        // before a word, right behind one, at the end, side by side
+        assert_eq!(at(">  la  [Am]lo {STOP} [G]"), "3Am 6G");
+        assert_eq!(at("la[Am] lo"), "2Am");
+        assert_eq!(at("[Am] [F]"), "0Am 0F");
+        // characters, not bytes; a bracket that never closes is text
+        assert_eq!(at("\u{e4}\u{f6}[E]\u{fc} [x"), "2E");
+        assert_eq!(line_text(">  la  [Am]lo {STOP} [G]").text, "la lo");
     }
 
     #[test]

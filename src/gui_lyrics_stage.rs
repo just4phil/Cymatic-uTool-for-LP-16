@@ -3,7 +3,7 @@
 //! measured in one fixed font size, so a small picture wraps like a big one.
 
 use eframe::egui::{self, pos2, vec2, Color32, FontFamily, FontId, Painter, Pos2, Rect};
-use lp16_tool::lyrics_view::{wrap, Block, Ink, Stage};
+use lp16_tool::lyrics_view::{chords_of_rows, wrap, Block, Ink, Stage};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -22,6 +22,8 @@ const FONT_SIZE: f32 = 0.743;
 const ROW: f32 = 0.683;
 /// The font leaves more room above the capitals than a row has (per size).
 const RISE: f32 = 0.18;
+/// Size of the chords and height of their row, share of those of the text.
+const CHORD: f32 = 0.6;
 
 /// The fonts of the program: those of egui and the bold one of the lyrics.
 pub fn font_definitions() -> egui::FontDefinitions {
@@ -100,23 +102,32 @@ impl StageView {
         let (between, blank) = (row / 4.0, row * 0.6);
         let bottom = rect.bottom() - BAR * size.y;
         let x = rect.left() + margin(size);
-        let block = |text: &str, ink: Ink, cue: &str, top: f32| -> f32 {
+        // draws a block (`paint`) and returns its height
+        let block = |b: &Block, top: f32, paint: bool| -> f32 {
+            let Block::Text { text, ink, cue, chords } = b else { return 0.0 };
             let rows = rows(&ctx, text, cue, size, percent);
-            for (i, (text, cue)) in rows.iter().enumerate() {
-                let y = top + i as f32 * row;
-                if y < bottom && y + row > rect.top() {
-                    draw_row(&p, pos2(x, y), FONT_SIZE * unit, text, color(ink), cue);
+            let chords = chords_of_rows(&rows, chords.as_deref().unwrap_or(&[]));
+            let mut y = top;
+            for ((text, cue), chords) in rows.iter().zip(&chords) {
+                let above = if chords.is_empty() { 0.0 } else { CHORD * row };
+                if paint && y < bottom && y + above + row > rect.top() {
+                    if !chords.is_empty() {
+                        let ink = if *ink == Ink::Now { Ink::Chord } else { Ink::ComingChord };
+                        draw_chords(&p, pos2(x, y), FONT_SIZE * unit, size.x - 2.0 * margin(size), text, chords, color(ink));
+                    }
+                    draw_row(&p, pos2(x, y + above), FONT_SIZE * unit, text, color(*ink), cue);
                 }
+                y += above + row;
             }
-            rows.len() as f32 * row
+            y - top
         };
 
         let mut y = rect.top() + margin(size);
-        if let (true, Some(Block::Text { text, ink, cue })) = (part < 1.0, &stage.gone) {
-            let high = rows(&ctx, text, cue, size, percent).len() as f32 * row;
+        if let (true, Some(gone)) = (part < 1.0, &stage.gone) {
+            let high = block(gone, y, false);
             let distance = high + between + if stage.current_gap { blank } else { 0.0 };
             y += distance * (1.0 - part);
-            block(text, *ink, cue, y - distance);
+            block(gone, y - distance, true);
         }
         for b in &stage.blocks {
             if y >= bottom {
@@ -124,7 +135,7 @@ impl StageView {
             }
             match b {
                 Block::Gap => y += blank,
-                Block::Text { text, ink, cue } => y += block(text, *ink, cue, y) + between,
+                Block::Text { .. } => y += block(b, y, true) + between,
             }
         }
         self.bar(&p, Rect::from_min_max(pos2(rect.left(), bottom), rect.max), stage);
@@ -147,6 +158,21 @@ impl StageView {
         p.galley(pos2(rect.right() - side - right.size().x, y), right, Color32::WHITE);
         let left = p.layout_no_wrap(left, font(size), color(Ink::Coming));
         p.galley(pos2(rect.left() + side, y), left, Color32::WHITE);
+    }
+}
+
+/// The chords above one row of text; they never overlap.
+fn draw_chords(p: &Painter, at: Pos2, size: f32, room: f32, text: &str, chords: &[(usize, String)], ink: Color32) {
+    let small = size * CHORD;
+    let space = width_of(p.ctx(), " ") * small;
+    let mut free = 0.0_f32;
+    for (pos, name) in chords {
+        let before: String = text.chars().take(*pos).collect();
+        let galley = p.layout_no_wrap(name.clone(), font(small), ink);
+        let w = galley.size().x;
+        let dx = (width_of(p.ctx(), &before) * size).min(room - w).max(free);
+        p.galley(at + vec2(dx, -RISE * small), galley, ink);
+        free = dx + w + space;
     }
 }
 
@@ -211,7 +237,7 @@ mod tests {
             let mut view = StageView::default();
             let now = Instant::now();
             let mut draw = |current: Option<usize>, ms: u64| {
-                let line = Block::Text { text: "la".into(), ink: Ink::Now, cue: "x".into() };
+                let line = Block::Text { text: "la".into(), ink: Ink::Now, cue: "x".into(), chords: Some(vec![(0, "Am".into()), (1, "C".into())]) };
                 let stage = Stage { blocks: vec![line.clone(), Block::Gap, line.clone()], current, gone: Some(line), ..Default::default() };
                 view.draw(&painter, rect, &stage, 17.0, now + Duration::from_millis(ms))
             };

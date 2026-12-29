@@ -1,5 +1,6 @@
-//! The "Rehearsal" tab: the playlist and song list on the left, the song in
-//! the rehearsal player in the middle, the mixer below it. The list and the
+//! The "Rehearsal" tab: the playlist and song list on the left, on the right
+//! the song in the rehearsal player, below it its lyrics and the mixer; each
+//! of the three can be switched off. The list and the
 //! mixer can be dragged wider and taller; the strips scale with the mixer's
 //! frame. The mixer edits the rehearsal mix or, in song mode, the song mix of
 //! the loaded song (its uTool2 mixer values, saved in its .songprj). All the
@@ -7,11 +8,14 @@
 //! (`lp16_tool::rehearsal_session`); this only draws and calls it.
 
 use crate::gui_app::{DIM, LINE, ORANGE, PANEL, RED, TEXT};
+use crate::gui_lyrics::{option_button, text_and_chords};
+use crate::gui_lyrics_show::LyricsShow;
 use crate::gui_mixer::MixerOutcome;
 use crate::gui_mixer_tab::{ConsoleMode, MixerConsole};
 use crate::gui_playlist;
 use eframe::egui::{self, vec2, Align, Color32, Key, Layout, Margin, Modifiers, RichText, Sense, Stroke, Ui};
 use lp16_tool::tr;
+use lp16_tool::lyrics_view::{LyricsSettings, RehearsalView};
 use lp16_tool::mix::{song_strips, MixLibrary, SongStrip, STRIPS};
 use lp16_tool::rehearsal::{fmt_clock, Levels, PlayState, Status};
 use lp16_tool::rehearsal_queue::next_caption;
@@ -33,6 +37,10 @@ const MAX_LIST_SHARE: f32 = 0.6;
 const MIXER_SHARE: f32 = 0.6;
 const MIN_MIXER_HEIGHT: f32 = 120.0;
 const MIN_PLAYER_HEIGHT: f32 = 120.0;
+/// The same with the lyrics above the mixer: the player is small then, and
+/// both of them need room.
+const MIXER_SHARE_LYRICS: f32 = 0.38;
+const MIN_ABOVE_HEIGHT: f32 = 330.0;
 /// How long the MIDI indicator stays lit after a message.
 const MIDI_FLASH: Duration = Duration::from_millis(150);
 
@@ -48,6 +56,18 @@ pub struct RehearsalPanel {
     autoplay_changed: bool,
     /// encore / end of concert markers of the playlists, by name
     markers: HashMap<String, SetMarkers>,
+    pub lyrics: LyricsShow,
+}
+
+/// What the user did in the tab, for its owner.
+#[derive(Default)]
+pub struct RehearsalOutcome {
+    /// the mix (values or presets): save the config
+    pub mix_changed: bool,
+    /// what is shown: save the config
+    pub view_changed: bool,
+    /// open the lyrics of this song (its path) in the editor
+    pub edit_lyrics: Option<String>,
 }
 
 /// The range the list can be dragged in, for a tab `total` wide.
@@ -55,9 +75,10 @@ fn list_width_range(total: f32) -> std::ops::RangeInclusive<f32> {
     MIN_LIST_WIDTH..=(total * MAX_LIST_SHARE).max(MIN_LIST_WIDTH)
 }
 
-/// The range the mixer can be dragged in, for a tab `total` high.
-fn mixer_height_range(total: f32) -> std::ops::RangeInclusive<f32> {
-    MIN_MIXER_HEIGHT..=(total - MIN_PLAYER_HEIGHT).max(MIN_MIXER_HEIGHT)
+/// The range the mixer can be dragged in, for a tab `total` high that keeps
+/// `above` free above it.
+fn mixer_height_range(total: f32, above: f32) -> std::ops::RangeInclusive<f32> {
+    MIN_MIXER_HEIGHT..=(total - above).max(MIN_MIXER_HEIGHT)
 }
 
 /// The skipped songs below the list.
@@ -133,72 +154,125 @@ impl RehearsalPanel {
 
     // -- drawing ---------------------------------------------------------------
 
-    /// Draw the tab: the song list on the left, the player, below it the
-    /// rehearsal mix `mixes`. The list and the mixer are panels the user can
-    /// drag wider and taller (egui memory keeps their size; eframe saves it
-    /// and restores it at the next start).
-    /// Returns true if the mix (values or presets) was changed, so the
-    /// caller saves the config.
-    pub fn ui(&mut self, ui: &mut Ui, mixes: &mut MixLibrary) -> bool {
+    /// Draw the tab: the song list on the left, on the right the parts
+    /// `view` switches on: the player, the lyrics, the rehearsal mix
+    /// `mixes`. The list and the mixer are panels the user can drag wider and
+    /// taller (egui memory keeps their size; eframe saves it and restores it
+    /// at the next start).
+    pub fn ui(
+        &mut self,
+        ui: &mut Ui,
+        mixes: &mut MixLibrary,
+        view: &mut RehearsalView,
+        set: &mut LyricsSettings,
+    ) -> RehearsalOutcome {
         let status = self.begin_frame(ui.ctx());
+        let status = status.as_ref();
         let levels = self.session.take_levels();
-        let (total_w, total_h) = (ui.available_width(), ui.available_height());
+        let mut done = RehearsalOutcome::default();
+        if let Some(st) = status {
+            self.keys(ui, st);
+        }
+        let total_w = ui.available_width();
         egui::SidePanel::left("rehearsal_list_panel")
             .resizable(true)
             .default_width(LIST_WIDTH)
             .width_range(list_width_range(total_w))
             .frame(egui::Frame::none().inner_margin(Margin { right: 6.0, ..Default::default() }))
-            .show_inside(ui, |ui| self.list_side(ui, status.as_ref()));
-        let mut out = MixerOutcome::default();
-        egui::TopBottomPanel::bottom("rehearsal_mixer_panel")
-            .resizable(true)
-            .default_height((total_h * MIXER_SHARE).max(MIN_MIXER_HEIGHT))
-            .height_range(mixer_height_range(total_h))
-            .frame(egui::Frame::none().inner_margin(Margin { left: 6.0, top: 8.0, ..Default::default() }))
-            .show_inside(ui, |ui| {
-                let loaded = status.as_ref().filter(|s| s.state != PlayState::Empty).and_then(|s| s.index);
-                let names = self.session.track_names().clone();
-                let song = loaded.and_then(|i| self.session.project(i));
-                let song_mix = song.map(song_strips).unwrap_or([SongStrip::default(); STRIPS]);
-                let song_name = song.map(|p| p.name.clone());
-                let mode = match self.session.song_mix() {
-                    Some(edit) => ConsoleMode::Song {
-                        name: edit.name,
-                        strips: edit.strips,
-                        used: edit.used,
-                        error: edit.error,
-                    },
-                    None => ConsoleMode::Rehearsal { song: song_mix, song_name: song_name.as_deref() },
-                };
-                out = self.mixer.ui(ui, "rehearsal_mixer_scroll", mixes, mode, &names, &levels);
+            .show_inside(ui, |ui| self.list_side(ui, status));
+        let old = (*view, *set);
+        let side = |top: f32, bottom: f32| egui::Frame::none().inner_margin(Margin { left: 6.0, right: 0.0, top, bottom });
+        egui::TopBottomPanel::top("rehearsal_view_panel").show_separator_line(false).frame(side(0.0, 6.0)).show_inside(ui, |ui| {
+            ui.horizontal(|ui| {
+                for (text, on) in [
+                    (tr!("rehearsal.show_player"), &mut view.player),
+                    (tr!("rehearsal.show_lyrics"), &mut view.lyrics),
+                    (tr!("rehearsal.show_mixer"), &mut view.mixer),
+                ] {
+                    if option_button(ui, text, *on) {
+                        *on = !*on;
+                    }
+                }
             });
-        egui::CentralPanel::default()
-            .frame(egui::Frame::none().inner_margin(Margin { left: 6.0, ..Default::default() }))
-            .show_inside(ui, |ui| {
+        });
+        let total_h = ui.available_height();
+        let mut mix = MixerOutcome::default();
+        if view.mixer && (view.player || view.lyrics) {
+            // the two sizes are kept apart
+            let (id, share, above) = match view.lyrics {
+                true => ("rehearsal_mixer_lyrics_panel", MIXER_SHARE_LYRICS, MIN_ABOVE_HEIGHT),
+                false => ("rehearsal_mixer_panel", MIXER_SHARE, MIN_PLAYER_HEIGHT),
+            };
+            egui::TopBottomPanel::bottom(id)
+                .resizable(true)
+                .default_height((total_h * share).max(MIN_MIXER_HEIGHT))
+                .height_range(mixer_height_range(total_h, above))
+                .frame(side(8.0, 0.0))
+                .show_inside(ui, |ui| mix = self.mixer_area(ui, status, mixes, &levels));
+        }
+        if view.lyrics && view.player {
+            egui::TopBottomPanel::top("rehearsal_player_panel").frame(side(0.0, 6.0)).show_inside(ui, |ui| {
+                ui.with_layout(Layout::top_down(Align::Center), |ui| self.player_area(ui, status, true));
+            });
+        }
+        egui::CentralPanel::default().frame(side(0.0, 0.0)).show_inside(ui, |ui| {
+            if view.lyrics {
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    text_and_chords(ui, set);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let path = self.session.current_path().map(str::to_string);
+                        let button = egui::Button::new(RichText::new(tr!("lyrics.mode_edit")).size(14.0).color(TEXT)).min_size(vec2(90.0, 26.0));
+                        if ui.add_enabled(path.is_some(), button).on_hover_text(tr!("rehearsal.edit_lyrics_tip")).clicked() {
+                            done.edit_lyrics = path;
+                        }
+                    });
+                });
+                ui.add_space(4.0);
+                self.lyrics.ui(ui, &self.session, status, set);
+            } else if view.player {
                 egui::ScrollArea::vertical().id_source("rehearsal_player_scroll").auto_shrink([false, false]).show(
                     ui,
                     |ui| {
-                        ui.with_layout(Layout::top_down(Align::Center), |ui| self.player_area(ui, status.as_ref()));
+                        ui.with_layout(Layout::top_down(Align::Center), |ui| self.player_area(ui, status, false));
                     },
                 );
-            });
-        if out.changed {
+            } else if view.mixer {
+                mix = self.mixer_area(ui, status, mixes, &levels);
+            }
+        });
+        if mix.changed {
             self.session.set_mix(mixes.active().params());
         }
-        if out.reset_clip {
+        if mix.reset_clip {
             self.session.reset_clip();
         }
-        if out.song_changed {
+        if mix.song_changed {
             self.session.song_mix_changed();
         }
-        if out.leave_song {
+        if mix.leave_song {
             self.session.leave_song_mix();
         }
-        if out.enter_song {
+        if mix.enter_song {
             self.session.edit_song_mix();
             ui.ctx().request_repaint();
         }
-        out.changed
+        done.mix_changed = mix.changed;
+        done.view_changed = old != (*view, *set);
+        done
+    }
+
+    fn mixer_area(&mut self, ui: &mut Ui, status: Option<&Status>, mixes: &mut MixLibrary, levels: &Levels) -> MixerOutcome {
+        let loaded = status.filter(|s| s.state != PlayState::Empty).and_then(|s| s.index);
+        let names = self.session.track_names().clone();
+        let song = loaded.and_then(|i| self.session.project(i));
+        let song_mix = song.map(song_strips).unwrap_or([SongStrip::default(); STRIPS]);
+        let song_name = song.map(|p| p.name.clone());
+        let mode = match self.session.song_mix() {
+            Some(edit) => ConsoleMode::Song { name: edit.name, strips: edit.strips, used: edit.used, error: edit.error },
+            None => ConsoleMode::Rehearsal { song: song_mix, song_name: song_name.as_deref() },
+        };
+        self.mixer.ui(ui, "rehearsal_mixer_scroll", mixes, mode, &names, levels)
     }
 
     /// The left panel: autoplay, the playlist and the song list (it scrolls
@@ -345,17 +419,18 @@ impl RehearsalPanel {
         }
     }
 
-    fn player_area(&mut self, ui: &mut Ui, status: Option<&Status>) {
+    /// `small`: in few rows, to leave the room to the lyrics.
+    fn player_area(&mut self, ui: &mut Ui, status: Option<&Status>, small: bool) {
         let loaded = status.map(|s| s.state != PlayState::Empty).unwrap_or(false);
-        if let Some(st) = status {
-            self.keys(ui, st);
+        if !small {
+            ui.add_space(12.0);
         }
-        ui.add_space(12.0);
         if let Some(n) = self.session.notice() {
             ui.add(egui::Label::new(RichText::new(n).size(15.0).color(ORANGE)).wrap(true));
             ui.add_space(10.0);
         }
         match (status, loaded) {
+            (Some(st), true) if small => self.small_song_view(ui, st),
             (Some(st), true) => self.song_view(ui, st),
             _ => self.empty_view(ui),
         }
@@ -403,6 +478,28 @@ impl RehearsalPanel {
                 .wrap(true),
             );
         }
+    }
+
+    fn small_song_view(&mut self, ui: &mut Ui, st: &Status) {
+        if let Some(caption) = next_caption(st.state, &st.song_name, st.countdown_seconds) {
+            ui.add(egui::Label::new(RichText::new(caption).size(20.0).strong().color(ORANGE)).wrap(true));
+        }
+        let (time, dragging) = self.time_text(st);
+        ui.horizontal(|ui| {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(RichText::new(time).size(28.0).color(if dragging { ORANGE } else { TEXT }));
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    ui.add(egui::Label::new(RichText::new(&*st.song_name).size(24.0).strong().color(TEXT)).truncate(true));
+                });
+            });
+        });
+        self.progress(ui, st, ui.available_width().max(100.0));
+        ui.add_space(4.0);
+        self.transport(ui, Some(st), TRANSPORT_MEDIUM);
+        if st.underruns > 0 {
+            ui.label(RichText::new(tr!("rehearsal.dropouts", n = st.underruns)).size(14.0).color(RED));
+        }
+        self.midi_line(ui, st);
     }
 
     fn song_view(&mut self, ui: &mut Ui, st: &Status) {
@@ -558,6 +655,9 @@ pub struct TransportStyle {
 /// The small buttons of the preview player in the "Export Stereo-MP3" tab.
 pub const TRANSPORT_SMALL: TransportStyle = TransportStyle { font: 14.0, height: 28.0, wide: 62.0, small: 38.0, center: false };
 
+/// The buttons of the Rehearsal tab above the lyrics.
+pub const TRANSPORT_MEDIUM: TransportStyle = TransportStyle { font: 17.0, height: 34.0, wide: 90.0, small: 50.0, center: true };
+
 /// The big buttons of the Rehearsal tab.
 pub const TRANSPORT_BIG: TransportStyle = TransportStyle { font: 22.0, height: 44.0, wide: 100.0, small: 56.0, center: true };
 
@@ -652,10 +752,10 @@ mod tests {
     #[test]
     fn the_panels_can_be_dragged_within_limits() {
         assert_eq!(list_width_range(1000.0), MIN_LIST_WIDTH..=600.0);
-        assert_eq!(mixer_height_range(900.0), MIN_MIXER_HEIGHT..=780.0);
+        assert_eq!(mixer_height_range(900.0, MIN_PLAYER_HEIGHT), MIN_MIXER_HEIGHT..=780.0);
         // a tiny window never gives an empty range
         assert_eq!(list_width_range(10.0), MIN_LIST_WIDTH..=MIN_LIST_WIDTH);
-        assert_eq!(mixer_height_range(10.0), MIN_MIXER_HEIGHT..=MIN_MIXER_HEIGHT);
+        assert_eq!(mixer_height_range(10.0, MIN_ABOVE_HEIGHT), MIN_MIXER_HEIGHT..=MIN_MIXER_HEIGHT);
     }
 
     #[test]
@@ -671,7 +771,7 @@ mod tests {
                 };
                 let _ = ctx.run(input, |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        panel.ui(ui, &mut mixes);
+                        panel.ui(ui, &mut mixes, &mut RehearsalView::default(), &mut LyricsSettings::default());
                     });
                 });
             }

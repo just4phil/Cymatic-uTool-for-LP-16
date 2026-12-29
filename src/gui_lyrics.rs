@@ -192,12 +192,18 @@ struct OpenSong {
     error: Option<String>,
 }
 
+/// The name for the singer (the one on the printed setlist) and the tempo.
+pub(crate) fn title_and_tempo(project: &SongProject) -> (String, Vec<Tempo>) {
+    let stored = song_info::load(Path::new(&project.path)).print_title;
+    let title = if stored.is_empty() { song_info::default_print_title(&project.name) } else { stored };
+    let tempo = project.midi_path().and_then(|p| read_midi_events(&p)).map(|m| m.tempo).unwrap_or_default();
+    (title, tempo)
+}
+
 impl OpenSong {
     fn load(path: &str, audio_lib: &str) -> Result<OpenSong, String> {
         let project = SongProject::load(path, audio_lib).map_err(|e| e.to_string())?;
-        let stored = song_info::load(Path::new(path)).print_title;
-        let title = if stored.is_empty() { song_info::default_print_title(&project.name) } else { stored };
-        let tempo = project.midi_path().and_then(|p| read_midi_events(&p)).map(|m| m.tempo).unwrap_or_default();
+        let (title, tempo) = title_and_tempo(&project);
         let mut song = OpenSong {
             path: path.to_string(),
             title,
@@ -393,7 +399,7 @@ impl OpenSong {
             return notice(&self.title, tr!("lyrics.none"));
         }
         if self.tapper.tapping() {
-            return tapping(&self.title, &self.tapper, pos);
+            return tapping(&self.title, &self.tapper, pos).with(true, set.chords);
         }
         let key = (self.tapper.revision(), length as u64, set.pause_s);
         if self.shown.as_ref().map(|(k, _)| *k != key).unwrap_or(true) {
@@ -401,7 +407,7 @@ impl OpenSong {
             self.shown = Some((key, lyrics));
         }
         let lyrics = self.shown.as_ref().map(|(_, l)| l).expect("set above");
-        listening(&self.title, lyrics, pos, set.lead_ms as f64, &self.tempo)
+        listening(&self.title, lyrics, pos, set.lead_ms as f64, &self.tempo).with(set.text, set.chords)
     }
 }
 
@@ -426,9 +432,9 @@ pub struct LyricsPanel {
 
 /// The place in the song for this frame.
 #[derive(Clone, Copy, Default)]
-struct Place {
+pub(crate) struct Place {
     /// ms
-    pos: f64,
+    pub pos: f64,
     /// the song moves on (else no line is tapped)
     moving: bool,
 }
@@ -476,6 +482,18 @@ impl LyricsPanel {
                     session.play_alone(&o.project);
                 }
             }
+        }
+    }
+
+    /// Open the song `path` in the editor; the tab is shown next. If it is
+    /// in the player it goes on.
+    pub fn edit(&mut self, path: &str, session: &mut Session) {
+        if !self.open.as_ref().map(|o| same_path(&o.path, path)).unwrap_or(false) {
+            self.select(path, session);
+        }
+        let pos = place(session, session.current_status().as_ref(), Instant::now()).pos;
+        if let Some(o) = self.open.as_mut().filter(|o| same_path(&o.path, path)) {
+            o.set_mode(Mode::Edit, pos as i64);
         }
     }
 
@@ -915,6 +933,7 @@ impl LyricsPanel {
                 ui.add(egui::DragValue::new(value).clamp_range(range).suffix(unit).speed(speed)).on_hover_text(tip);
                 ui.add_space(8.0);
             }
+            text_and_chords(ui, set);
         });
         *set != old
     }
@@ -1040,13 +1059,31 @@ fn text_field(ui: &mut Ui, e: &mut Editor, errors: &[LineError], height: f32) ->
 }
 
 /// Where the song is at `at`.
-fn place(session: &Session, status: Option<&Status>, at: Instant) -> Place {
+pub(crate) fn place(session: &Session, status: Option<&Status>, at: Instant) -> Place {
     status
         .map(|st| {
             let (seconds, moving) = session.heard(st, at);
             Place { pos: seconds * 1000.0, moving }
         })
         .unwrap_or_default()
+}
+
+/// A button that stays down while `on`; true if it was clicked.
+pub(crate) fn option_button(ui: &mut Ui, text: &str, on: bool) -> bool {
+    let button = egui::Button::new(RichText::new(text).size(14.0).color(if on { Color32::WHITE } else { DIM }))
+        .fill(if on { ORANGE } else { PANEL })
+        .min_size(vec2(76.0, 26.0));
+    ui.add(button).clicked()
+}
+
+/// The buttons that switch the sung text and the chords.
+pub(crate) fn text_and_chords(ui: &mut Ui, set: &mut LyricsSettings) {
+    if option_button(ui, tr!("lyrics.show_text"), set.text) {
+        set.show_text(!set.text);
+    }
+    if option_button(ui, tr!("lyrics.show_chords"), set.chords) {
+        set.show_chords(!set.chords);
+    }
 }
 
 /// One song of the list; true if it was clicked.
@@ -1366,5 +1403,51 @@ mod tests {
         assert_eq!(o.editor.as_ref().unwrap().text, "0:01.000 | la\nlo\n");
         o.set_mode(Mode::Tap, 1200);
         assert_eq!((o.mode(), o.tapper.current(1200)), (Mode::Tap, Some(0)));
+    }
+
+    #[test]
+    fn from_the_rehearsal_into_the_editor_and_back() {
+        let mut r = Rig::new("jump", &[("A", Some("la\n")), ("B", Some("0:00.500 | lo\n"))], 2);
+        // another song was open in the tab before
+        r.select("A");
+        r.player.session.leave_alone();
+        let prj = SongProject::load(&r.song("B").to_string_lossy(), &r.dir.to_string_lossy()).unwrap();
+        r.player.session.play_song(&prj);
+        r.play();
+        r.panel.edit(&prj.path, &mut r.player.session);
+        r.panel.enter(&mut r.player.session);
+        r.frame(vec![]);
+        let o = r.panel.open.as_ref().unwrap();
+        assert_eq!((o.path.as_str(), o.mode(), r.state()), (prj.path.as_str(), Mode::Edit, PlayState::Playing));
+        // once more with the song that is open already
+        r.panel.open.as_mut().unwrap().set_mode(Mode::Listen, 0);
+        r.panel.edit(&prj.path, &mut r.player.session);
+        assert_eq!(r.panel.open.as_ref().unwrap().mode(), Mode::Edit);
+    }
+
+    #[test]
+    fn the_rehearsal_tab_shows_the_lyrics_of_its_song() {
+        use lp16_tool::lyrics_view::RehearsalView;
+        let mut r = Rig::new("show", &[("A", Some("0:00.500 | [Am]la\n")), ("B", None)], 2);
+        let mut mixes = lp16_tool::mix::MixLibrary::default();
+        for (name, title) in [("A", "A"), ("B", "B")] {
+            let prj = SongProject::load(&r.song(name).to_string_lossy(), &r.dir.to_string_lossy()).unwrap();
+            r.player.session.play_song(&prj);
+            r.play();
+            for bits in 0..8 {
+                let mut view = RehearsalView { player: bits & 1 > 0, lyrics: bits & 2 > 0, mixer: bits & 4 > 0 };
+                for size in [vec2(300.0, 200.0), vec2(1500.0, 900.0)] {
+                    let screen_rect = Some(egui::Rect::from_min_size(pos2(0.0, 0.0), size));
+                    let (player, set, mixes, view) = (&mut r.player, &mut r.set, &mut mixes, &mut view);
+                    let _ = r.ctx.run(egui::RawInput { screen_rect, ..Default::default() }, |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            let out = player.ui(ui, mixes, view, set);
+                            assert!(!out.mix_changed && !out.view_changed && out.edit_lyrics.is_none());
+                        });
+                    });
+                }
+            }
+            assert_eq!(r.player.lyrics.title().map(str::to_lowercase), Some(title.to_lowercase()));
+        }
     }
 }

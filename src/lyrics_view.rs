@@ -2,7 +2,7 @@
 //! colour, the bar at the bottom, the bars left until the next line, and
 //! where long lines wrap. Nothing is drawn here (see `gui_lyrics_stage`).
 
-use crate::lyrics::{has_gap, line_text, Lyrics, ShowLine};
+use crate::lyrics::{chords, has_gap, line_text, Lyrics, ShowLine};
 use crate::lyrics_tap::Tapper;
 use crate::Tempo;
 
@@ -21,6 +21,43 @@ pub struct LyricsSettings {
     pub lead_ms: u32,
     /// a pause is shown from this many seconds without singing on
     pub pause_s: u32,
+    /// show the sung text, the chords; at least one of them
+    pub text: bool,
+    pub chords: bool,
+}
+
+/// The parts of the Rehearsal tab that are shown (`rehearsal_*`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RehearsalView {
+    pub player: bool,
+    pub lyrics: bool,
+    pub mixer: bool,
+}
+
+impl Default for RehearsalView {
+    fn default() -> Self {
+        RehearsalView { player: true, lyrics: true, mixer: true }
+    }
+}
+
+impl RehearsalView {
+    /// A line of the config file; an invalid value is ignored.
+    pub fn feed(&mut self, key: &str, value: &str) {
+        let Ok(on) = value.parse::<bool>() else { return };
+        match key {
+            "rehearsal_player" => self.player = on,
+            "rehearsal_lyrics" => self.lyrics = on,
+            "rehearsal_mixer" => self.mixer = on,
+            _ => {}
+        }
+    }
+
+    pub fn to_config_text(&self) -> String {
+        format!(
+            "rehearsal_player = \"{}\"\r\nrehearsal_lyrics = \"{}\"\r\nrehearsal_mixer = \"{}\"\r\n",
+            self.player, self.lyrics, self.mixer
+        )
+    }
 }
 
 impl LyricsSettings {
@@ -30,6 +67,13 @@ impl LyricsSettings {
 
     /// A line of the config file; an invalid value is ignored.
     pub fn feed(&mut self, key: &str, value: &str) {
+        if let Ok(on) = value.parse::<bool>() {
+            match key {
+                "lyrics_text" => self.show_text(on),
+                "lyrics_chords" => self.show_chords(on),
+                _ => {}
+            }
+        }
         let Ok(v) = value.parse::<u32>() else { return };
         match key {
             "lyrics_font_percent" if Self::FONT_PERCENT.contains(&v) => self.font_percent = v,
@@ -39,17 +83,30 @@ impl LyricsSettings {
         }
     }
 
+    /// Switching the last of the two off switches the other one on.
+    pub fn show_text(&mut self, on: bool) {
+        self.text = on;
+        self.chords |= !on;
+    }
+
+    pub fn show_chords(&mut self, on: bool) {
+        self.chords = on;
+        self.text |= !on;
+    }
+
     pub fn to_config_text(&self) -> String {
+        // the chords first: read in this order both come back as they are
         format!(
-            "lyrics_font_percent = \"{}\"\r\nlyrics_lead_ms = \"{}\"\r\nlyrics_pause_s = \"{}\"\r\n",
-            self.font_percent, self.lead_ms, self.pause_s
+            "lyrics_font_percent = \"{}\"\r\nlyrics_lead_ms = \"{}\"\r\nlyrics_pause_s = \"{}\"\r\n\
+             lyrics_chords = \"{}\"\r\nlyrics_text = \"{}\"\r\n",
+            self.font_percent, self.lead_ms, self.pause_s, self.chords, self.text
         )
     }
 }
 
 impl Default for LyricsSettings {
     fn default() -> Self {
-        LyricsSettings { font_percent: 17, lead_ms: 300, pause_s: 6 }
+        LyricsSettings { font_percent: 17, lead_ms: 300, pause_s: 6, text: true, chords: false }
     }
 }
 
@@ -65,6 +122,9 @@ pub enum Ink {
     Pause,
     /// a pause to come
     ComingPause,
+    /// the chords of the running line, of lines to come
+    Chord,
+    ComingChord,
 }
 
 impl Ink {
@@ -75,6 +135,8 @@ impl Ink {
             Ink::Cue => [255, 170, 0],
             Ink::Pause => [90, 170, 255],
             Ink::ComingPause => [60, 115, 170],
+            Ink::Chord => [120, 220, 120],
+            Ink::ComingChord => [75, 140, 75],
         }
     }
 }
@@ -84,16 +146,22 @@ pub enum Block {
     /// a blank line
     Gap,
     /// text, and behind it a cue in its own colour
-    Text { text: String, ink: Ink, cue: String },
+    Text {
+        text: String,
+        ink: Ink,
+        cue: String,
+        /// above which character of the text they stand; None: not a sung line
+        chords: Option<Vec<(usize, String)>>,
+    },
 }
 
 impl Block {
     fn new(text: impl Into<String>, ink: Ink) -> Block {
-        Block::Text { text: text.into(), ink, cue: String::new() }
+        Block::Text { text: text.into(), ink, cue: String::new(), chords: None }
     }
 
     fn line(l: &ShowLine, ink: Ink) -> Block {
-        Block::Text { text: l.text.clone(), ink, cue: l.cue.clone() }
+        Block::Text { text: l.text.clone(), ink, cue: l.cue.clone(), chords: (!l.pause).then(|| l.chords.clone()) }
     }
 }
 
@@ -110,6 +178,43 @@ pub struct Stage {
     /// the bar at the bottom: song and part, the next part
     pub left: String,
     pub right: String,
+}
+
+impl Stage {
+    /// Only the sung text, only the chords, or both.
+    pub fn with(mut self, show_text: bool, show_chords: bool) -> Stage {
+        for b in self.blocks.iter_mut().chain(self.gone.as_mut()) {
+            let Block::Text { text, chords, .. } = b else { continue };
+            let Some(list) = chords.as_ref().filter(|_| !show_text || !show_chords) else { continue };
+            if !show_text {
+                // a line without chords keeps its place
+                let names: Vec<&str> = list.iter().map(|(_, c)| c.as_str()).collect();
+                *text = if names.is_empty() { "\u{2013}".to_string() } else { names.join(" ") };
+            }
+            *chords = None;
+        }
+        self
+    }
+}
+
+/// The chords for each of the rows `wrap` made of the text, counted from the
+/// start of the row.
+pub fn chords_of_rows(rows: &[(String, String)], chords: &[(usize, String)]) -> Vec<Vec<(usize, String)>> {
+    let mut out: Vec<Vec<(usize, String)>> = vec![Vec::new(); rows.len()];
+    let mut starts = Vec::new();
+    let mut at = 0;
+    for (i, (text, _)) in rows.iter().enumerate() {
+        if i == 0 || !text.is_empty() {
+            starts.push((i, at));
+            at += text.chars().count() + 1;
+        }
+    }
+    for (pos, name) in chords {
+        if let Some((row, start)) = starts.iter().rev().find(|(_, start)| start <= pos) {
+            out[*row].push((pos - start, name.clone()));
+        }
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------
@@ -254,7 +359,8 @@ pub fn tapping(song: &str, tapper: &Tapper, pos: f64) -> Stage {
             (true, true) => Ink::Pause,
             (true, false) => Ink::ComingPause,
         };
-        (Block::Text { text: name, ink, cue: t.cue }, t.pause)
+        let chords = (!t.pause).then(|| chords(&doc.lines[i].raw));
+        (Block::Text { text: name, ink, cue: t.cue, chords }, t.pause)
     };
     let gap_above = |i: usize, pause: bool| pause || !doc.lines[i].headings().is_empty() || has_gap(&doc.lines[i].raw);
     let mut blocks = Vec::new();
@@ -442,5 +548,42 @@ mod tests {
         assert_eq!(rows("eins zwei", "STOP"), [r("eins zwei", ""), r("", "STOP")]);
         assert_eq!(rows("Donaudampfschiff ab", ""), [r("Donaudampfschiff", ""), r("ab", "")]);
         assert_eq!(rows("", ""), [r("", "")]);
+    }
+
+    #[test]
+    fn text_and_chords_can_be_switched() {
+        let l = Lyrics::new(&doc("0:02 | [Am]la lo[C]lo {STOP}\n0:04 | lu\n"), 9000.0).with_pauses(9000.0, 6000.0);
+        let first = |text, chords| match &listening("Lied", &l, 2000.0, 0.0, &[]).with(text, chords).blocks[..2] {
+            [Block::Text { text: a, cue, chords, .. }, Block::Text { text: b, .. }] => {
+                (a.clone(), b.clone(), cue.clone(), chords.as_ref().map(Vec::len))
+            }
+            _ => panic!(),
+        };
+        let row = |a: &str, b: &str, n| (a.to_string(), b.to_string(), "STOP".to_string(), n);
+        assert_eq!(first(true, true), row("la lolo", "lu", Some(2)));
+        assert_eq!(first(true, false), row("la lolo", "lu", None));
+        assert_eq!(first(false, true), row("Am C", "\u{2013}", None));
+        // a notice is no sung line
+        let s = notice("Lied", "x");
+        assert_eq!(s.clone().with(false, true), s);
+        // never both off
+        let mut set = LyricsSettings::default();
+        set.show_text(false);
+        assert_eq!((set.text, set.chords), (false, true));
+        set.show_chords(false);
+        assert_eq!((set.text, set.chords), (true, false));
+    }
+
+    #[test]
+    fn chords_follow_the_text_into_the_next_row() {
+        let rows = wrap("aa bb cc", "X", 5.0, |t| t.chars().count() as f32);
+        assert_eq!(rows.len(), 2);
+        let chords = [(0, "Am".to_string()), (4, "F".to_string()), (6, "G".to_string()), (9, "C".to_string())];
+        let out = chords_of_rows(&rows, &chords);
+        assert_eq!(out[0], [(0, "Am".to_string()), (4, "F".to_string())]);
+        assert_eq!(out[1], [(0, "G".to_string()), (3, "C".to_string())]);
+        // a row with only the rest of the cue gets none
+        let rows = wrap("aa", "xxxx", 4.0, |t| t.chars().count() as f32);
+        assert_eq!(chords_of_rows(&rows, &chords[..1]), [vec![(0, "Am".to_string())], vec![]]);
     }
 }

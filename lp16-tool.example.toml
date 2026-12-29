@@ -30,5 +30,12 @@ stick_root = "F:\"
 # lyrics_font_percent = "17"
 # lyrics_lead_ms = "300"
 # lyrics_pause_s = "6"
+# show the sung text and the chords (at least one of them)
+# lyrics_chords = "false"
+# lyrics_text = "true"
+# parts of the Rehearsal tab that are shown
+# rehearsal_player = "true"
+# rehearsal_lyrics = "true"
+# rehearsal_mixer = "true"
 # language of the user interface (Settings > Language): "en" or "de"; empty = English
 # language = "en"

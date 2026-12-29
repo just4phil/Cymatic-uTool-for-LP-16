@@ -1434,6 +1434,7 @@ impl Lp16App {
             .collect();
         self.backup.set_library_songs(all_songs.clone());
         self.rehearsal.session.set_library_songs(all_songs);
+        self.rehearsal.lyrics.reload();
         self.lyrics.set_songs(&audio_lib, self.songs.iter().map(|s| (s.path.clone(), s.name.clone())));
         self.x_songs.retain(|&i| i < self.songs.len());
         self.x_playlists.retain(|&i| i < self.playlists.len());
@@ -1846,8 +1847,18 @@ impl eframe::App for Lp16App {
             .show(ctx, |ui| match self.tab {
                 Tab::Home => self.home(ui),
                 Tab::Rehearsal => {
-                    if self.rehearsal.ui(ui, &mut self.config.mixes) {
+                    let c = &mut self.config;
+                    let out = self.rehearsal.ui(ui, &mut c.mixes, &mut c.rehearsal_view, &mut c.lyrics);
+                    if out.mix_changed {
                         self.mix_saver.mark();
+                    }
+                    if out.view_changed {
+                        self.lyrics_saver.mark();
+                    }
+                    if let Some(path) = out.edit_lyrics {
+                        self.lyrics.edit(&path, &mut self.rehearsal.session);
+                        self.tab = Tab::Lyrics;
+                        ctx.request_repaint();
                     }
                 }
                 Tab::Lyrics => {
@@ -1922,7 +1933,7 @@ impl eframe::App for Lp16App {
         }
         // how the lyrics are shown and the backup export settings, the same way
         if self.lyrics_saver.poll(now) {
-            let _ = save_lyrics_settings(&config_path(), &self.config.lyrics);
+            let _ = save_lyrics_settings(&config_path(), &self.config.lyrics, &self.config.rehearsal_view);
         }
         if let Some(wait) = self.lyrics_saver.wait(now) {
             ctx.request_repaint_after(wait);
@@ -1951,7 +1962,7 @@ impl eframe::App for Lp16App {
         // the rehearsal mix is always saved when the program ends
         let _ = save_mixes(&config_path(), &self.config.mixes);
         let _ = save_backup(&config_path(), &self.config.backup);
-        let _ = save_lyrics_settings(&config_path(), &self.config.lyrics);
+        let _ = save_lyrics_settings(&config_path(), &self.config.lyrics, &self.config.rehearsal_view);
         self.lyrics.shutdown(&self.rehearsal.session);
         self.rehearsal.session.shutdown();
     }
@@ -1969,7 +1980,10 @@ impl Lp16App {
         }
         match self.tab {
             Tab::Lyrics => self.lyrics.enter(&mut self.rehearsal.session),
-            Tab::Rehearsal | Tab::Backup => self.rehearsal.session.leave_alone(),
+            Tab::Rehearsal | Tab::Backup => {
+                self.rehearsal.session.leave_alone();
+                self.rehearsal.lyrics.reload();
+            }
             _ => {}
         }
     }

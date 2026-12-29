@@ -2278,6 +2278,8 @@ pub struct Config {
     pub setlist_logo: String,
     /// how the lyrics are shown (`lyrics_*` in the file)
     pub lyrics: lyrics_view::LyricsSettings,
+    /// what the Rehearsal tab shows (`rehearsal_player`, `_lyrics`, `_mixer`)
+    pub rehearsal_view: lyrics_view::RehearsalView,
 }
 
 /// The buffer sizes (frames) the settings offer; 0 = driver default.
@@ -2311,6 +2313,7 @@ impl Default for Config {
             language: String::new(),
             setlist_logo: String::new(),
             lyrics: lyrics_view::LyricsSettings::default(),
+            rehearsal_view: lyrics_view::RehearsalView::default(),
         }
     }
 }
@@ -2385,6 +2388,7 @@ pub fn load_config(path: &std::path::Path) -> Config {
                         }
                     }
                     k if k == "mix_active" || k.starts_with("mix.") => mixes.feed(k, &value),
+                    k @ ("rehearsal_player" | "rehearsal_lyrics" | "rehearsal_mixer") => config.rehearsal_view.feed(k, &value),
                     k if k.starts_with("lyrics_") => config.lyrics.feed(k, &value),
                     k if backup_mix::is_backup_key(k) => backup.feed(k, &value),
                     _ => {}
@@ -2422,7 +2426,7 @@ pub fn save_config(path: &std::path::Path, config: &Config) -> std::io::Result<(
     let text = format!(
         "{}stick_root = \"{}\"\r\n\
          audio_host = \"{}\"\r\naudio_device = \"{}\"\r\n\
-         audio_out_left = \"{}\"\r\naudio_out_right = \"{}\"\r\naudio_buffer = \"{}\"\r\nmidi_port = \"{}\"\r\nmidi_port2 = \"{}\"\r\nrehearsal_autoplay = \"{}\"\r\nset_pause = \"{}\"\r\nlanguage = \"{}\"\r\nsetlist_logo = \"{}\"\r\n{}{}{}",
+         audio_out_left = \"{}\"\r\naudio_out_right = \"{}\"\r\naudio_buffer = \"{}\"\r\nmidi_port = \"{}\"\r\nmidi_port2 = \"{}\"\r\nrehearsal_autoplay = \"{}\"\r\nset_pause = \"{}\"\r\nlanguage = \"{}\"\r\nsetlist_logo = \"{}\"\r\n{}{}{}{}",
         paths,
         config.stick_root,
         config.audio_host,
@@ -2436,6 +2440,7 @@ pub fn save_config(path: &std::path::Path, config: &Config) -> std::io::Result<(
         config.set_pause,
         config.language,
         config.setlist_logo,
+        config.rehearsal_view.to_config_text(),
         config.lyrics.to_config_text(),
         config.mixes.to_config_text(),
         config.backup.to_config_text()
@@ -2466,10 +2471,16 @@ pub fn save_setlist_logo(path: &std::path::Path, logo: &str) -> std::io::Result<
     save_config(path, &config)
 }
 
-/// Write only how the lyrics are shown into the config file.
-pub fn save_lyrics_settings(path: &std::path::Path, lyrics: &lyrics_view::LyricsSettings) -> std::io::Result<()> {
+/// Write only how the lyrics and the Rehearsal tab are shown into the
+/// config file.
+pub fn save_lyrics_settings(
+    path: &std::path::Path,
+    lyrics: &lyrics_view::LyricsSettings,
+    view: &lyrics_view::RehearsalView,
+) -> std::io::Result<()> {
     let mut config = load_config(path);
     config.lyrics = *lyrics;
+    config.rehearsal_view = *view;
     save_config(path, &config)
 }
 
@@ -3436,6 +3447,7 @@ mod tests {
                 language: "de".into(),
                 setlist_logo: "E:\\Band\\logo.png".into(),
                 lyrics: lyrics_view::LyricsSettings::default(),
+                rehearsal_view: lyrics_view::RehearsalView::default(),
             };
             save_config(&path, &c).unwrap();
             let text = fs::read_to_string(&path).unwrap();
@@ -4007,7 +4019,11 @@ mod tests {
         let mut lyrics = load_config(&path).lyrics;
         assert_eq!((lyrics.font_percent, lyrics.lead_ms, lyrics.pause_s), (25, 300, 6));
         lyrics.lead_ms = 150;
-        save_lyrics_settings(&path, &lyrics).unwrap();
+        lyrics.show_chords(true);
+        lyrics.show_text(false);
+        let view = lyrics_view::RehearsalView { mixer: false, ..Default::default() };
+        save_lyrics_settings(&path, &lyrics, &view).unwrap();
+        assert_eq!(load_config(&path).rehearsal_view, view);
         let config = load_config(&path);
         assert_eq!((config.lyrics, config.library.as_str()), (lyrics, "X"));
         let _ = fs::remove_dir_all(&dir);
